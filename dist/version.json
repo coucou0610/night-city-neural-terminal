@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "version": "1.0.61",
+  "date": "2026-12-05",
+  "sha256": "d15c181570b482455ac991bee1c3043f12c631342b28cf9416939b721fa7302e",
+  "bytes": 1524773,
+  "url": "https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/dist/neural-terminal.js",
+  "changelog": [
+    "启动自动检查版本；设置入口和系统更新标签显示更新红点。",
+    "取消后台自动下载；手动下载校验并保存后立即刷新酒馆。",
+    "合入缓存事务超时恢复与跨存档生命周期修复。",
+    "设置入口聚合为单一红点；提示词检测与系统更新页签统一为右上角7px红点。",
+    "通讯采用纯文字消息，移除图片表情扩展。"
+  ],
+  "releaseStatus": "release-candidate-not-published"
+}

@@ -1,0 +1,26 @@
+
+# Internal development files
+/docs/
+/tools/
+/AGENTS.md
+
+# Local tests and dependencies
+/local-test/
+/node_modules/
+/coverage/
+
+# Local configuration and credentials
+.env
+.env.*
+*.log
+*.bak
+*.tmp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Private development source and tests
+/src/
+/scripts/
+/tests/
