@@ -64,12 +64,13 @@
 
 <img width="2301" height="1332" alt="图片_20261128013210_34_147" src="https://github.com/user-attachments/assets/2c342d53-93b4-408c-8267-26bc7a80f83a" />
 
-
 **🔺 荒坂终端 · ARASAKA OS**
 
 面向荒坂公司员工。采用企业内部终端风格，提供员工身份、职级、公司情报、工作档案及绩效系统等功能。
 
 两套系统根据剧情身份自动切换不同界面与功能。
+
+<img width="2388" height="1329" alt="图片_20261203113727_41_147" src="https://github.com/user-attachments/assets/11e20bf0-ebde-41d9-857b-a57799a454e4" />
 
 **实时状态同步**
 
