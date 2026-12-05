@@ -1,0 +1,4 @@
+dist/neural-terminal.js -text
+dist/loader-entry.js -text
+dist/version.json -text
+loader.json -text
