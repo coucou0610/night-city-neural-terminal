@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "version": "1.0.62",
+  "version": "1.0.63",
   "date": "2026-12-05",
-  "sha256": "c7027a9a684c8c0ac4f90274f15bea8c04d7f895cc09e5d279da8307173069f2",
-  "bytes": 1529762,
+  "sha256": "7b10089f8db35961c58a0f6394a3c6fc42d260cb06ba16b966d6bd059bb656e5",
+  "bytes": 1529910,
   "url": "https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/dist/neural-terminal.js",
   "changelog": [
-    "夜之城档案新增传奇人物百科，收录12组共14位人物。",
-    "传奇人物档案仅供玩家查阅，不新增提示词注入。"
+    "孟明赫人物档案中的摩根·黑手支持关键词索引，直达传奇人物档案并可返回人物介绍。",
+    "兼容摩根黑手写法，不新增提示词注入。"
   ],
   "releaseStatus": "release-candidate-not-published"
 }
