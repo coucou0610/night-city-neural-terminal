@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "version": "1.0.63",
+  "version": "1.0.64",
   "date": "2026-12-05",
-  "sha256": "7b10089f8db35961c58a0f6394a3c6fc42d260cb06ba16b966d6bd059bb656e5",
+  "sha256": "2576e5f51e89dc10b04a91d8fa1937ad9f093754aba9f58b48c876d690ad7fab",
   "bytes": 1529910,
   "url": "https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/dist/neural-terminal.js",
   "changelog": [
-    "孟明赫人物档案中的摩根·黑手支持关键词索引，直达传奇人物档案并可返回人物介绍。",
-    "兼容摩根黑手写法，不新增提示词注入。"
+    "兼容普通 HTTP 环境：原生 SHA-256 不可用时使用纯 JavaScript 校验。",
+    "兼容缺少 randomUUID 的浏览器，保留原有缓存、离线保护与更新流程。"
   ],
   "releaseStatus": "release-candidate-not-published"
 }
