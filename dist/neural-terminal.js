@@ -1,7 +1,7 @@
 /* NIGHT CITY · NEURAL TERMINAL | matsutake | 酒馆助手脚本 | V1.0.59 · CHARACTER SHORT HAIR */
 (function(){
   'use strict';
-  const VERSION='1.0.63';
+  const VERSION='1.0.64';
   // Reuse V0.1 singleton key so importing this version removes an active older UI.
   const KEY='__nightcity_neural_terminal_v01__';
 
