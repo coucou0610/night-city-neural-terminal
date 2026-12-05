@@ -1,7 +1,7 @@
 /* NIGHT CITY · NEURAL TERMINAL | matsutake | 酒馆助手脚本 | V1.0.59 · CHARACTER SHORT HAIR */
 (function(){
   'use strict';
-  const VERSION='1.0.61';
+  const VERSION='1.0.62';
   // Reuse V0.1 singleton key so importing this version removes an active older UI.
   const KEY='__nightcity_neural_terminal_v01__';
 
@@ -7034,6 +7034,7 @@ function commsStoryPrompt(){return '';}
     {sources:['夜之城企业势力图谱'],title:'企业势力',summary:'荒坂 · 军用科技 · 财阀',code:'CORPORATIONS'},
     {sources:['夜之城黑帮势力概览'],title:'帮派势力',summary:'九大黑帮 · 地盘 · 边缘势力',code:'GANGS'},
     {sources:['执法机构'],title:'执法机构',summary:'NCPD · MaxTac · NetWatch',code:'LAW / ORDER'},
+    {sources:[],title:'传奇人物',summary:'传奇边缘人 · 来生 · 荒坂家族',code:'LEGENDS'},
     {sources:['武器系统'],title:'武器系统',summary:'枪械分类 · 品牌型号 · 武器价格',code:'WEAPONS'},
     {sources:['赛博义体','义体医生：诊疗与手术费用'],title:'赛博义体',summary:'植入物 · 义体维护 · 手术收费',code:'CYBERWARE PLUS'},
     {sources:['黑客技能'],title:'黑客技能',summary:'快速破解 · 控制 · 攻击程序',code:'QUICKHACKS'},
@@ -7044,6 +7045,92 @@ function commsStoryPrompt(){return '';}
     const clean=String(sourceTitle||'').replace(/[：:]\s*$/,'').trim();
     return WORLD_ARCHIVE_INDEX.find(meta=>meta.sources.some(src=>clean===src||clean.startsWith(src+' ')))||null;
   }
+  // V1.0.62: player-facing archive only; never used in prompt generation.
+  const NC_ARCHIVE_LEGENDS=[
+  [
+    "V",
+    "Valerie / Vincent",
+    "夜之城的终极变数，顶级边缘人。",
+    "脑内植入载有强尼·银手意识的 Relic 芯片。身体能够承受远超常人的神经载荷，适配顶级军用义体。",
+    "极端的生存主义者，行事疯狂且难以预测。在肉体与数字意识之间游走，象征街头“死得轰轰烈烈”的准则。"
+  ],
+  [
+    "强尼·银手",
+    "Johnny Silverhand",
+    "传奇摇滚小子，SAMURAI 主唱，激进反公司主义者。",
+    "标志性的银色义体左臂；极端仇视荒坂。原作中卷入2023年荒坂塔事件，其意识后来成为 Relic 中的数字印记。",
+    "偏激、狂傲，是混乱与反叛的化身。"
+  ],
+  [
+    "亚当·重锤",
+    "Adam Smasher",
+    "荒坂首席雇佣兵，全身义体化的杀戮机器。",
+    "超过96%的肉体已被军用科技取代，视人类为软弱的肉块。",
+    "公司的最终武力威胁，负责处理最高级别的麻烦。"
+  ],
+  [
+    "罗格",
+    "Rogue Amendiares",
+    "夜之城中间人女王，“来生”酒吧老板。",
+    "拥有全城最深的情报网与强大的资源调配能力。",
+    "冷静、精明；她发布的委托通常伴随高回报与高风险。"
+  ],
+  [
+    "维克多",
+    "Viktor Vektor",
+    "资深街头义体医生。",
+    "精通人体与义体的拆解、组装和维护，是街头少有的道德标杆。",
+    "收钱利落，却对熟人极为关照；既修理神经束，也在混乱中帮助人保持理智。"
+  ],
+  [
+    "大卫 & 露西",
+    "David & Lucy",
+    "圣多明戈边缘跑者及其搭档。",
+    "大卫拥有极高的斯安威斯坦适应性；露西是顶级深网黑客。"
+  ],
+  [
+    "荒坂三郎",
+    "Saburo Arasaka",
+    "荒坂帝国的“皇帝”，2077年时158岁。",
+    "二战老兵，极端帝国主义者，掌控全球顶尖军工企业，个人意志凌驾于公司规则。",
+    "冷酷、追求绝对统治与肉体和意识的永恒，视他人为棋子。"
+  ],
+  [
+    "荒坂赖宣",
+    "Yorinobu Arasaka",
+    "荒坂帝国继承人，曾是叛逆帮派“钢铁之龙”的头目。",
+    "原作中背叛家族并弑父，试图从内部摧毁荒坂帝国。",
+    "充满毁灭欲望的反公司理想主义者，行动激进而难以预测。"
+  ],
+  [
+    "荒坂华子",
+    "Hanako Arasaka",
+    "荒坂三郎的幼女，帝国的“公主”与文化象征。",
+    "外表优雅平和，实则擅长黑客技术与权力运作，是维系家族秩序的关键人物。",
+    "深不可测，优雅外表下隐藏着铁腕意志。"
+  ],
+  [
+    "竹村五郎",
+    "Goro Takemura",
+    "荒坂三郎的私人保镖，武士。",
+    "极致的忠诚与荣誉感，即便身处泥泞街头，也保持公司人的克制。",
+    "以职责和荣誉为行动准则，坚持武士式的处世原则。"
+  ],
+  [
+    "摩根·黑手",
+    "Morgan Blackhand",
+    "传奇 Solo，“雇佣兵之王”。",
+    "亚当·重锤的宿敌，推崇精准而非盲目暴力，擅长在避免不必要杀戮的情况下完成任务。",
+    "专业精神的极致体现，极具实用主义的战斗专家。"
+  ],
+  [
+    "朱迪 & 潘南",
+    "Judy & Panam",
+    "莫克斯帮超梦剪辑师与阿德卡多流浪者。",
+    "分别代表城市底层的技术反抗与荒野的自由意志。",
+    "在原作中，她们是与 V 关系紧密的伙伴；具体关系随剧情发展而定。"
+  ]
+];
   function worldRender(){
     const documentBox=root.getElementById('ncw-document');
     const jump=root.getElementById('ncw-jump');
@@ -7323,6 +7410,25 @@ function commsStoryPrompt(){return '';}
       }else{
         const p=doc.createElement('p');p.className='ncw-paragraph';p.textContent=line;section.appendChild(p);
       }
+    }
+    // Render standalone archive data, without touching shared lore/prompt text.
+    const legendSection=ensureChapter(WORLD_ARCHIVE_INDEX.find(v=>v.code==='LEGENDS'));
+    if(legendSection){
+      legendSection.appendChild(conflictEl('p','ncw-paragraph','核心传奇人物百科 · Night City Legends。以下为原作背景参考，人物生死、经历与关系以实际 IF 剧情为准。'));
+      NC_ARCHIVE_LEGENDS.forEach(([name,english,identity,features,logic],i)=>{
+        const card=conflictEl('article','ncw-dossier-card');
+        card.dataset.dossierKind='legend';
+        const head=conflictEl('div','ncw-dossier-card-header');
+        head.append(conflictEl('span','ncw-dossier-type','LEGEND'),conflictEl('span','ncw-dossier-number',String(i+1).padStart(2,'0')),conflictEl('strong','ncw-dossier-name',name));
+        card.append(head,conflictEl('p','ncw-dossier-body',english));
+        for(const [label,value] of [['身份',identity],['特点',features],['逻辑',logic]]){
+          if(!value)continue;
+          const row=conflictEl('div','ncw-conflict-detail');
+          row.append(conflictEl('b','ncw-conflict-detail-label',label),conflictEl('span','ncw-conflict-detail-text',value));
+          card.appendChild(row);
+        }
+        legendSection.appendChild(card);
+      });
     }
     for(let i=0;i<WORLD_ARCHIVE_INDEX.length;i++){
       const meta=WORLD_ARCHIVE_INDEX[i];ensureChapter(meta);

@@ -1,16 +1,13 @@
 {
   "schema": 1,
-  "version": "1.0.61",
+  "version": "1.0.62",
   "date": "2026-12-05",
-  "sha256": "d15c181570b482455ac991bee1c3043f12c631342b28cf9416939b721fa7302e",
-  "bytes": 1524773,
+  "sha256": "c7027a9a684c8c0ac4f90274f15bea8c04d7f895cc09e5d279da8307173069f2",
+  "bytes": 1529762,
   "url": "https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/dist/neural-terminal.js",
   "changelog": [
-    "启动自动检查版本；设置入口和系统更新标签显示更新红点。",
-    "取消后台自动下载；手动下载校验并保存后立即刷新酒馆。",
-    "合入缓存事务超时恢复与跨存档生命周期修复。",
-    "设置入口聚合为单一红点；提示词检测与系统更新页签统一为右上角7px红点。",
-    "通讯采用纯文字消息，移除图片表情扩展。"
+    "夜之城档案新增传奇人物百科，收录12组共14位人物。",
+    "传奇人物档案仅供玩家查阅，不新增提示词注入。"
   ],
   "releaseStatus": "release-candidate-not-published"
 }
