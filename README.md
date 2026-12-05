@@ -54,6 +54,8 @@
 
 可查看不同城区、重要地点、人物住所等信息，方便理解剧情中的位置关系与城市环境。
 
+<img width="1434" height="1371" alt="图片_20261128013105_31_147" src="https://github.com/user-attachments/assets/fc20b78d-aff4-4346-818c-1955af57c5ab" />
+
 以上内容玩家可阅读详细资料，而 AI 使用独立的精简世界观提示词，减少不必要的 Token 开销。
 
 ### 📱 03｜双身份手机系统 · DUAL OS
@@ -88,13 +90,19 @@
 
 进行中的委托信息将按需提供给 AI，帮助模型在后续剧情中持续掌握任务目标，避免遗漏尚未完成的委托。
 
+<img width="1693" height="2258" alt="图片_20261129093438_38_147" src="https://github.com/user-attachments/assets/0547d153-307b-4f6b-9e06-501ced19b4d1" />
+
 ### 🏢 05｜荒坂企业系统 · CORPORATE
 
 **荒坂公司情报**
 
 包含公司职级体系、员工福利、部门介绍及相关权限设定，方便体验企业员工的日常生活。
 
+<img width="660" height="1302" alt="图片_2026-12-05_134812_379" src="https://github.com/user-attachments/assets/25a90c46-b309-44c4-905f-0c1ddfce54ea" />
+
 **工作档案 · WORK LOG**
+
+<img width="672" height="1320" alt="图片_20261128144518_36_147" src="https://github.com/user-attachments/assets/07d5a913-e767-4e76-ac43-2d7cbecee41b" />
 
 记录剧情中的工作事件与正式绩效评价，查看工作表现及评分变化。
 
@@ -109,6 +117,9 @@
 可选使用的夜之城资讯网络。
 
 支持接收并展示由 AI 按指定格式生成的城市新闻、街头杂谈与商业广告。
+
+<img width="657" height="1308" alt="图片_2026-12-05_135008_790" src="https://github.com/user-attachments/assets/edb181b1-a53e-4bb6-848b-cc215506f83a" />
+<img width="657" height="1305" alt="图片_2026-12-05_135027_619" src="https://github.com/user-attachments/assets/b18c43db-2dfd-4c00-b17f-e6a118e62e06" />
 
 **此模块可按需求配置生成规则，不需要新闻时可关闭对应世界书条目。**
 
@@ -140,10 +151,12 @@
 两套手机系统均支持独立主题配色。
 
 **雇佣兵终端：**
+<img width="660" height="1308" alt="图片_2026-12-05_135340_207" src="https://github.com/user-attachments/assets/3209914f-047c-47ea-a120-b18792a80b06" />
 
 原版红调｜霓虹粉调｜电子蓝调｜矩阵绿调｜琥珀黄调｜深空紫调
 
 **荒坂员工终端：**
+<img width="660" height="1305" alt="图片_2026-12-05_135313_815" src="https://github.com/user-attachments/assets/9d560f4f-bf21-48ba-ae18-ad917f457dff" />
 
 经典绯红｜御前黑金｜霜银石墨｜紫曜密令
 
