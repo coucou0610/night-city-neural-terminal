@@ -1,7 +1,7 @@
 /* NIGHT CITY · NEURAL TERMINAL | matsutake | 酒馆助手脚本 | V1.0.59 · CHARACTER SHORT HAIR */
 (function(){
   'use strict';
-  const VERSION='1.0.64';
+  const VERSION='1.0.65';
   // Reuse V0.1 singleton key so importing this version removes an active older UI.
   const KEY='__nightcity_neural_terminal_v01__';
 
@@ -192,7 +192,14 @@
   // Helper 4.12.3 stop() is ineffective: retain and explicitly remove the registered callback.
   function ncEventOn(event,callback){
     if(typeof eventOn!=='function'||typeof eventRemoveListener!=='function')throw Error('事件接口不支持安全退订');
-    const listener=(...args)=>{if(!disposed)return callback(...args);};
+    const listener=(...args)=>{
+      if(disposed)return;
+      if(!ncRuntimeAllows()){
+        promptInjectionManager.dispose();if(mount)mount.hidden=true;return;
+      }
+      if(mount)mount.hidden=false;
+      return callback(...args);
+    };
     eventOn(event,listener);
     let active=true;
     return {stop(){if(!active)return;eventRemoveListener(event,listener);active=false;}};
@@ -797,7 +804,20 @@
     }
     return null;
   }
-  function chatIdentity(){const c=storyContext();if(!c)return null;try{let id=typeof c.getCurrentChatId==='function'?c.getCurrentChatId():null;if(id===null||id===undefined||id==='')id=c.chatId;if(id===null||id===undefined||id==='')return null;return JSON.stringify([c.groupId??'',c.characterId??'',id]);}catch(e){return null;}}
+  let ncRuntimeOwner=null,ncRuntimeOwnerArmed=false;
+  function ncRuntimeOwnerKey(c){
+    if(!c)return null;
+    if(c.groupId!=null&&String(c.groupId)!=='')return 'group:'+String(c.groupId);
+    if(c.characterId!=null&&String(c.characterId)!=='')return 'character:'+String(c.characterId);
+    return null;
+  }
+  function ncRuntimeAllows(c=storyContext()){
+    if(!ncRuntimeOwnerArmed)return true;
+    const owner=ncRuntimeOwnerKey(c);if(!owner)return false;
+    if(!ncRuntimeOwner)ncRuntimeOwner=owner;
+    return owner===ncRuntimeOwner;
+  }
+  function chatIdentity(){const c=storyContext();if(!c||!ncRuntimeAllows(c))return null;try{let id=typeof c.getCurrentChatId==='function'?c.getCurrentChatId():null;if(id===null||id===undefined||id==='')id=c.chatId;if(id===null||id===undefined||id==='')return null;return JSON.stringify([c.groupId??'',c.characterId??'',id]);}catch(e){return null;}}
 
   // V0.9.124 | Read acknowledgements are independent of story-derived collections.
   // A restart, hidden-floor replay or temporary partial history must not create new unread events.
@@ -1140,7 +1160,10 @@
 
   const NC_READ_RECEIPTS_KEY='nc_read_receipts_v1';
   const ncReadKinds=['comms','network','affinity','jobs','task_alerts','contacts'];
-  const ncReadMax={comms:12000,network:2400,affinity:3000,jobs:3000,task_alerts:6000,contacts:1200};
+  // Bounds are emergency guards; the ordinary durable ledger is pruned by
+  // current module records, not by arbitrary historical counts. COMMS can have
+  // 200 channels x 200 messages, so never drop receipts for retained rows.
+  const ncReadMax={comms:40000,network:2400,affinity:3000,jobs:3000,task_alerts:6000,contacts:1200};
   let ncReadScope=null,ncReadCache=null,ncReadHydrated=false;
   function ncReadFresh(scope){return {schema:1,chatScope:scope,comms:{},network:{},affinity:{},jobs:{},task_alerts:{},contacts:{}};}
   function ncReadHash(value){
@@ -1171,6 +1194,29 @@
     ncReadHydrated=true;
     }catch(e){console.warn('[NC-READ] 已读凭据加载失败',e);}
     return ncReadCache;
+  }
+  function ncReadCompacted(raw,scope,allowed){
+    if(!scope||!raw||raw.schema!==1||(raw.chatScope&&raw.chatScope!==scope))return null;
+    const result={...raw,chatScope:scope};let changed=raw.chatScope!==scope;
+    for(const [kind,keys] of Object.entries(allowed)){
+      if(!ncReadKinds.includes(kind))continue;
+      const valid=new Set(keys.filter(Boolean)),prior=raw[kind]||{};
+      const next=Object.fromEntries(Object.entries(prior).filter(([k,v])=>v===true&&valid.has(k)));
+      if(Object.keys(prior).length!==Object.keys(next).length){result[kind]=next;changed=true;}
+    }
+    return changed?result:null;
+  }
+  function ncReadAdopt(store){
+    if(store?.chatScope!==chatIdentity())return;
+    ncReadScope=store.chatScope;ncReadCache={...ncReadFresh(ncReadScope),...store};ncReadHydrated=true;
+  }
+  function ncReadPrune(kind,keys){
+    const scope=chatIdentity();if(!scope||typeof getVariables!=='function'||typeof replaceVariables!=='function')return false;
+    try{
+      const vars=getVariables({type:'chat'})||{},next=ncReadCompacted(vars[NC_READ_RECEIPTS_KEY],scope,{[kind]:keys});
+      if(next){replaceVariables({...vars,[NC_READ_RECEIPTS_KEY]:next},{type:'chat'});ncReadAdopt(next);}
+      return true;
+    }catch(e){console.warn('[NC-READ] 凭据精简失败',e);return false;}
   }
   function ncReadHas(kind,key){return !!(key&&ncReadReceipts()[kind]?.[key]===true);}
   function ncReadMark(kind,keys){
@@ -1232,6 +1278,7 @@
   // Read all floors for persistent phone state, including those hidden from model context.
   // AI-facing narrative summaries still use storyVisibleMessages() and exclude hidden floors.
   function storyMessages(){
+    if(!ncRuntimeAllows())return [];
     const readers=[],candidates=[];
     const ctx=storyContext();
     const last=Array.isArray(ctx?.chat)&&ctx.chat.length?ctx.chat.length-1:null;
@@ -1578,6 +1625,23 @@
   function ncAffinityPerson(id){return FIXED_NPC_CONTACTS.find(p=>p.id===id)||null;}
   function ncAffinityRound(n){return Math.round(n*1000000)/1000000;}
   function ncAffinityValidNumber(v,low,high){return typeof v==='number'&&Number.isFinite(v)&&v>=low&&v<=high;}
+  // Effective values are derived, never persisted.
+  function ncAffinityDerive(data){
+    const values={};
+    for(const p of FIXED_NPC_CONTACTS){
+      const localStory=data.story[p.id];const online=data.online[p.id];
+      if(online&&ncAffinityValidNumber(online.total,-100,100)&&String(online.after||'')===String(localStory?.mark||'')){
+        values[p.id]={total:online.total,delta:online.delta,reason:online.reason||'',source:'online'};
+      }else if(localStory&&ncAffinityValidNumber(localStory.total,-100,100)){
+        values[p.id]={total:localStory.total,delta:localStory.delta,reason:localStory.reason||'',source:'story'};
+      }
+    }
+    return values;
+  }
+  function ncAffinityPayload(data,scope){
+    const {values,...persistent}=data;
+    return {...persistent,chatScope:scope,openingSignature:ncAffinityOpeningSignature};
+  }
   function ncAffinityLoad(){
     const scope=ncAffinityDataScope(),key=ncAffinityStorageKey();
     if(!scope||!key)return ncAffinityFresh(); // No verified greeting; never show another swipe's ledger.
@@ -1613,17 +1677,19 @@
       schema:2,
       story:raw.story&&typeof raw.story==='object'&&!Array.isArray(raw.story)?{...raw.story}:{},
       online:raw.online&&typeof raw.online==='object'&&!Array.isArray(raw.online)?{...raw.online}:{},
-      values:raw.values&&typeof raw.values==='object'&&!Array.isArray(raw.values)?{...raw.values}:{},
+      values:{},
       unread:raw.unread&&typeof raw.unread==='object'&&!Array.isArray(raw.unread)?Object.fromEntries(Object.entries(raw.unread).filter(([id,v])=>v===true&&ncAffinityPerson(id))):{},
       latestPrivateReplyId:typeof raw.latestPrivateReplyId==='string'?raw.latestPrivateReplyId:null,
       latestPrivateReplyAfterFloor:Number.isSafeInteger(raw.latestPrivateReplyAfterFloor)?raw.latestPrivateReplyAfterFloor:null
     }:ncAffinityFresh();
+    ncAffinity.values=ncAffinityDerive(ncAffinity);
     ncAffinityScope=scope;
     // Migrate acknowledged legacy values to the NEW opening-scoped read keys.
     if(raw&&raw.values&&typeof raw.values==='object'){
       const acknowledged=[];
       for(const id of Object.keys(ncAffinity.values)){
-        if(ncAffinity.unread?.[id]!==true){const key=ncReadAffinityKey(ncAffinity,id);if(key)acknowledged.push(key);}
+        const oldKey=ncReadAffinityKey({...ncAffinity,values:raw.values},id),key=ncReadAffinityKey(ncAffinity,id);
+        if(key&&key===oldKey&&ncAffinity.unread?.[id]!==true)acknowledged.push(key);
       }
       if(acknowledged.length)ncReadMark('affinity',acknowledged);
     }
@@ -1634,7 +1700,7 @@
     if(!scope||!key||ncAffinityScope!==scope||typeof getVariables!=='function'||typeof replaceVariables!=='function')return false;
     try{
       const vars=getVariables({type:'chat'})||{};
-      const stored={...ncAffinity,chatScope:chatIdentity(),openingSignature:ncAffinityOpeningSignature};
+      const stored=ncAffinityPayload(ncAffinity,chatIdentity());
       if(JSON.stringify(vars[key])!==JSON.stringify(stored))
         replaceVariables({...vars,[key]:stored},{type:'chat'});
       return true;
@@ -1813,15 +1879,7 @@
     const priorStory=data.story;
     const previousValues=data.values||{};
     data.story=full?story:{...priorStory,...story};
-    const values={};
-    for(const p of FIXED_NPC_CONTACTS){
-      const localStory=data.story[p.id];const online=data.online[p.id];
-      if(online&&ncAffinityValidNumber(online.total,-100,100)&&String(online.after||'')===String(localStory?.mark||'')){
-        values[p.id]={total:online.total,delta:online.delta,reason:online.reason||'',source:'online'};
-      }else if(localStory&&ncAffinityValidNumber(localStory.total,-100,100)){
-        values[p.id]={total:localStory.total,delta:localStory.delta,reason:localStory.reason||'',source:'story'};
-      }
-    }
+    const values=ncAffinityDerive(data);
     data.values=values;
     for(const p of FIXED_NPC_CONTACTS){
       // Keep the red-dot/relationship-dynamic notice in sync with the one-round
@@ -1829,7 +1887,7 @@
       if(!ncAffinityCurrentRoundChange(p.id,data)||ncReadHas('affinity',ncReadAffinityKey(data,p.id)))delete data.unread[p.id];
       else if(ncAffinityNoticeChanged(previousValues[p.id],values[p.id]))ncAffinityFlagChanged(data,p.id);
     }
-    ncAffinitySave();
+    if(ncAffinitySave())ncReadPrune('affinity',Object.keys(data.values).map(id=>ncReadAffinityKey(data,id)));
     ncAffinityRefreshUI();
     refreshHomeNotifications();
   }
@@ -2306,7 +2364,8 @@
        const clock=timeParts.find(v=>/\b\d{1,2}:\d{2}\b/.test(v))||String(state.time||'').match(/\b\d{1,2}:\d{2}\b/)?.[0]||'--:--';
        const date=timeParts.find(v=>/\b\d{4}[.\/-]\d{1,2}[.\/-]\d{1,2}\b/.test(v))||state.time||'--';
        corpPut('nc-ara-time-main',clock);corpPut('nc-ara-time-date',date);
-       corpPut('nc-ara-workday',state.workday||timeParts.find(v=>/[星期周]/.test(v))||'--');
+       const weekday=timeParts.find(v=>/^(?:星期|周|礼拜)[一二三四五六日天]$/.test(v));
+       corpPut('nc-ara-workday',[state.workday,weekday].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ')||'--');
        corpPut('nc-ara-payday',state.payDate);
        const pic=root.getElementById('nc-ara-user-avatar'),noPic=root.getElementById('nc-ara-user-fallback');
        if(pic&&noPic){const avatar=userPersona().avatar||'';
@@ -2321,7 +2380,7 @@
   }
 
   function rebuildStory(){
-    if(disposed||storyRebuildBusy)return;
+    if(disposed||storyRebuildBusy||!chatIdentity())return;
     storyRebuildBusy=true;
 
     try{
@@ -2372,9 +2431,11 @@
         replaceVariables(clean,{type:'chat'});
       }
     }}catch(e){console.warn('[NC-NET] 无法保存聊天状态变量',e);}
+    const synced=new Set();
     for(const [name,sync] of [['affinity',ncAffinitySyncFromStory],['jobs',jobsSyncFromStory],['work',ncWorkSyncFromStory],['network',networkSyncFromStory],['comms',cmSyncStoryIncoming]]){
-      try{sync(messages);}catch(e){console.warn('[NC-SYNC] '+name+' 同步失败',e);}
+      try{sync(messages);synced.add(name);}catch(e){console.warn('[NC-SYNC] '+name+' 同步失败',e);}
     }
+    if(messages.length&&synced.has('jobs')&&synced.has('work'))ncPruneTaskReceipts();
     // Prompt registration is not a UI render side-effect: do this first.
     try{syncStoryPrompt(messages);}catch(error){console.warn('[NC-NET] 提示词注册失败',error);}
     try{refreshHomeNotifications();paintProfile();if(atlasVisible)atlasRender();}
@@ -2728,6 +2789,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     }
     function onWorldInfoLoaded(lores){
       if(disposed)return;
+      if(!ncRuntimeAllows()){clearOwnedLore(lores);dispose();return;}
       worldEventSeen=true;lastWorldCount=0;worldInjected=[];worldError='';
       if(!lores||typeof lores!=='object'){
         worldError='世界书事件未提供可修改的数据';console.warn('[NC-NET] '+worldError);return;
@@ -2938,7 +3000,8 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     ];
   }
   function syncStoryPrompt(messages){
-    const scope=chatIdentity();let mode=null;
+    const scope=chatIdentity();if(!scope){promptInjectionManager.dispose();return [];}
+    let mode=null;
     try{mode=promptInjectionManager.activeStoryMode(messages);}catch(error){console.warn('[NC-NET] 身份判断失败',error);}
     const parts=buildStoryPromptParts(messages,scope,mode);
     promptInjectionManager.configure(parts,scope);
@@ -3978,7 +4041,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
   const JOBS_KEY='nc_gigs_v2';
   const JOBS_LABELS={in_progress:'进行中',pending_review:'结算待核对'};
   let jobsVisible=false,jobsSelectedId=null,jobsChannel='mercenary',jobsScope=null,jobsData=null,jobsError='';
-  const jobsFresh=scope=>({schemaVersion:4,chatScope:scope,events:[],items:[],recentClosed:[],closedIds:[],idBindings:{},acknowledgedIds:[],lastProcessedMessageId:-1,partialHistory:false});
+  const jobsFresh=scope=>({schemaVersion:4,chatScope:scope,events:[],items:[],closedIds:[],idBindings:{},acknowledgedIds:[],lastProcessedMessageId:-1,partialHistory:false});
   const jobsPlain=(value,max=1200)=>String(value??'').replace(/[\u0000-\u0008\u000e-\u001f]/g,'').trim().slice(0,max);
   const jobsIdOK=value=>typeof value==='string'&&/^(?:G-[0-9A-F]{8}-\d{2,4}|ncgig_[a-zA-Z0-9_-]{1,90})$/.test(value);
   function jobsHash(raw){
@@ -3995,18 +4058,24 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       const saved=vars[JOBS_KEY];
       if(saved&&saved.schemaVersion===4&&(!saved.chatScope||saved.chatScope===scope)&&Array.isArray(saved.events)){
         const events=saved.events.filter(e=>e&&typeof e==='object'&&['create','settle'].includes(e.action)).slice(-5000);
-        const items=Array.isArray(saved.items)?saved.items.filter(x=>x&&jobsIdOK(x.id)).slice(-600):[];
+        const items=Array.isArray(saved.items)?saved.items.filter(x=>x&&jobsIdOK(x.id)&&['in_progress','pending_review'].includes(x.status)).slice(-600):[];
         const ids=Array.isArray(saved.closedIds)?saved.closedIds.filter(jobsIdOK).slice(-3000):[];
         const bindings={};
         if(saved.idBindings&&typeof saved.idBindings==='object'){
           for(const [k,v] of Object.entries(saved.idBindings).slice(0,3000))if(/^[-\d]+\/\d+\/[0-9A-F]{8}$/.test(k)&&jobsIdOK(v))bindings[k]=v;
         }
-        const recentClosed=Array.isArray(saved.recentClosed)?saved.recentClosed.filter(x=>x&&jobsIdOK(x.id)&&['completed','failed'].includes(x.status)).slice(-5):[];
-        jobsData={...jobsFresh(scope),events,items,recentClosed,closedIds:[...new Set(ids)].slice(-3000),idBindings:bindings,
+        // Migrate only opaque IDs from the former closed-task snapshots.
+        const legacyClosed=Array.isArray(saved.recentClosed)?saved.recentClosed.filter(x=>x&&jobsIdOK(x.id)&&['completed','failed'].includes(x.status)).map(x=>x.id):[];
+        const closed=new Set([...ids,...legacyClosed]);
+        const activeItems=items.filter(x=>!closed.has(x.id));
+        const activeIds=new Set(activeItems.map(x=>x.id));
+        const activeEvents=events.filter(ev=>ev.action==='settle'?activeIds.has(ev.job_id):activeIds.has(jobsCreateId(ev,bindings)));
+        jobsData={...jobsFresh(scope),events:activeEvents,items:activeItems,closedIds:[...closed].slice(-3000),idBindings:bindings,
           acknowledgedIds:Array.isArray(saved.acknowledgedIds)?saved.acknowledgedIds.filter(jobsIdOK).slice(-800):[],
           lastProcessedMessageId:Number.isSafeInteger(saved.lastProcessedMessageId)?saved.lastProcessedMessageId:-1,
           partialHistory:saved.partialHistory===true};
         if(jobsData.acknowledgedIds.length)ncReadMark('jobs',jobsData.acknowledgedIds.map(ncReadJobKey));
+        if(Object.hasOwn(saved,'recentClosed'))jobsSave();
       }
     }catch(error){jobsError='任务变量读取失败';console.warn('[NC-JOBS]',jobsError,error);}
     return jobsData;
@@ -4088,9 +4157,15 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     }
     return {events,after};
   }
+  function jobsCreateId(ev,bindings){
+    const key=JSON.stringify([ev.name,ev.tier,ev.type,ev.description,ev.location,ev.reward_range,ev.cred_expected]);
+    const hash=jobsHash(key),bindingKey=ev.sourceMid+'/'+ev.sourceIndex+'/'+hash;
+    return jobsIdOK(bindings[bindingKey])?bindings[bindingKey]:
+      'ncgig_'+hash.toLowerCase()+'_'+Math.max(0,ev.sourceMid)+'_'+ev.sourceIndex;
+  }
   function jobsProjection(events,ackIds,closedIds,idBindings){
     const map=new Map(),linked=new Map();let invalidRefs=0;
-    const alreadyClosed=new Set(closedIds||[]),newlyClosed=new Set(),recentClosed=[],bindings=idBindings||{};
+    const alreadyClosed=new Set(closedIds||[]),newlyClosed=new Set(),bindings=idBindings||{};
     // Full history events are already ordered by message id then source index.
     const ordered=events.slice().sort((a,b)=>a.sourceMid-b.sourceMid||a.sourceIndex-b.sourceIndex);
     for(let idx=0;idx<ordered.length;){
@@ -4099,10 +4174,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       const settlements=[];
       for(const ev of group){
         if(ev.action==='create'){
-          const key=JSON.stringify([ev.name,ev.tier,ev.type,ev.description,ev.location,ev.reward_range,ev.cred_expected]);
-          const hash=jobsHash(key),bindingKey=ev.sourceMid+'/'+ev.sourceIndex+'/'+hash;
-          const id=jobsIdOK(bindings[bindingKey])?bindings[bindingKey]:
-            'ncgig_'+hash.toLowerCase()+'_'+Math.max(0,ev.sourceMid)+'_'+ev.sourceIndex;
+          const id=jobsCreateId(ev,bindings);
           if(map.has(id)||alreadyClosed.has(id))continue;
           linked.set(id,[ev]);
           const status='in_progress';
@@ -4134,13 +4206,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
           job.settlement.verified=okay;
           if(okay){
             job.status=job.settlement.result;newlyClosed.add(job.id);
-            // Keep only the five most recent confirmed cases as a safety buffer.
-            // These do not enter the active task view or story prompts.
-            recentClosed.push({id:job.id,name:job.name,tier:job.tier,type:job.type,
-              description:job.description,location:job.location,reward:job.reward,
-              credExpected:job.credExpected,status:job.status,
-              result:job.settlement.result,payout:job.settlement.payout,cred:job.settlement.cred,
-              note:job.settlement.note,createdAt:job.createdAt,finishedAt:mid});
+            // Only an opaque closed ID survives projection; never save a finished card.
           }
           else job.history.push({action:'audit',note:'状态栏差额与结算不一致或缺少快照；可能同时存在其他收支，等待核对，禁止重复发奖',message_id:mid});
         }
@@ -4149,13 +4215,17 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     const items=[...map.values()].filter(j=>!['completed','failed'].includes(j.status)&&!alreadyClosed.has(j.id)).slice(-600);
     // No history of finished jobs: only still-open events will be persisted.
     const activeEvents=items.flatMap(j=>linked.get(j.id)||[]);
-    return {items,activeEvents,closedIds:[...newlyClosed],recentClosed:recentClosed.slice(-5),invalidRefs};
+    return {items,activeEvents,closedIds:[...newlyClosed],invalidRefs};
   }
   function jobsSyncFromStory(messages){
     const previousScope=jobsScope,data=jobsLoad(),scopeChanged=previousScope!==jobsScope;
     if(!jobsScope||!Array.isArray(messages)||!messages.length){if(jobsVisible)jobsRender();return;}
     const before=JSON.stringify(data),ordered=messages.slice().sort((a,b)=>Number(a.message_id)-Number(b.message_id));
-    const fullHistory=ordered.some(m=>Number(m.message_id)===0);
+    // An opening plus a sparse/partial window is not canonical full history.
+    const canonical=storyContext()?.chat;
+    const fullHistory=ordered.every((m,i)=>Number(m.message_id)===i)&&
+      (Array.isArray(canonical)&&canonical.length>0?ordered.length>=canonical.length:
+        Number(ordered.at(-1)?.message_id)>=data.lastProcessedMessageId);
     let previous=null;const observed=[],sourceIds=new Set();
     for(const m of ordered){
       if(m.role!=='assistant')continue; // Preserve records from hidden floors.
@@ -4179,10 +4249,6 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     const projected=jobsProjection(data.events,new Set([...data.acknowledgedIds,...persistedAcks]),fullHistory?[]:data.closedIds,data.idBindings);
     data.items=projected.items;
     data.events=projected.activeEvents;
-    // Full history is authoritative. Partial views keep previously confirmed
-    // finished tasks unless overwritten by the same task's newest settlement.
-    const closedPool=fullHistory?projected.recentClosed:[...data.recentClosed,...projected.recentClosed];
-    data.recentClosed=[...new Map(closedPool.map(j=>[j.id,j])).values()].slice(-5);
     // Compact id-only de-duplication metadata. A full re-read can remove a
     // tombstone if the source settlement was edited/deleted and the job reopened.
     data.closedIds=[...new Set(fullHistory?projected.closedIds:[...data.closedIds,...projected.closedIds])].slice(-3000);
@@ -4190,7 +4256,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     data.acknowledgedIds=[...new Set([...data.acknowledgedIds,...persistedAcks])].filter(id=>currentIds.has(id)).slice(-800);
     if(projected.invalidRefs){jobsError='有 '+projected.invalidRefs+' 条委托事件未找到对应的任务 ID';}
     else if(jobsError.startsWith('有 '))jobsError='';
-    data.lastProcessedMessageId=ordered.reduce((highest,m)=>Math.max(highest,Number.isSafeInteger(Number(m.message_id))?Number(m.message_id):-1),-1);
+    data.lastProcessedMessageId=ordered.reduce((highest,m)=>Math.max(highest,Number.isSafeInteger(Number(m.message_id))?Number(m.message_id):-1),fullHistory?-1:data.lastProcessedMessageId);
     if(JSON.stringify(data)!==before){jobsSave();if(jobsVisible)jobsRender();}
     else if(scopeChanged&&jobsVisible)jobsRender();
     refreshHomeNotifications();
@@ -4426,7 +4492,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
   const NC_WORK_PRIORITY={P0:'最高优先',P1:'紧急',P2:'重要',P3:'普通'};
   const NC_WORK_STATUS={in_progress:'进行中',submitted:'已提交 · 待验收',blocked:'等待处理'};
   let ncWorkScope=null,ncWorkData=null,ncWorkSelectedId=null,ncWorkError='';
-  const ncWorkFresh=scope=>({schema:2,chatScope:scope,events:[],items:[],recentClosed:[],baseScore:null,baseSourceMid:null,score:null,reviewCount:0,lastReview:null,lastProcessedMessageId:-1,partialHistory:false});
+  const ncWorkFresh=scope=>({schema:2,chatScope:scope,events:[],items:[],baseScore:null,baseSourceMid:null,score:null,reviewCount:0,lastReview:null,lastProcessedMessageId:-1,partialHistory:false});
   const ncWorkText=(value,max=350)=>String(value??'').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,max);
   function ncWorkGrade(score){return Number.isInteger(score)&&score>=0&&score<=100?(NC_WORK_GRADES.find(g=>score>=g.min)||null):null;}
   function ncWorkSalary(raw){
@@ -4464,11 +4530,11 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
           ncWorkSave();
         }else if(value.schema===2){
           ncWorkData.items=Array.isArray(value.items)?value.items.filter(x=>x&&ncWorkValidId(x.id)&&['in_progress','submitted','blocked'].includes(x.status)).slice(-64):[];
-          ncWorkData.recentClosed=Array.isArray(value.recentClosed)?value.recentClosed.filter(x=>x&&ncWorkValidId(x.id)&&['completed','failed','cancelled','expired'].includes(x.result)).slice(-5):[];
           ncWorkData.score=Number.isInteger(value.score)&&value.score>=0&&value.score<=100?value.score:null;
           ncWorkData.reviewCount=Number.isSafeInteger(value.reviewCount)&&value.reviewCount>=0?value.reviewCount:0;
           ncWorkData.lastReview=value.lastReview&&typeof value.lastReview==='object'?value.lastReview:null;
           ncWorkData.lastProcessedMessageId=Number.isSafeInteger(value.lastProcessedMessageId)?value.lastProcessedMessageId:-1;
+          if(Object.hasOwn(value,'recentClosed'))ncWorkSave();
         }
       }
     }catch(e){ncWorkError='工作记录读取失败';console.warn('[NC-WORKLOG]',e);}
@@ -4561,7 +4627,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     }
     return time;
   }
-  function ncWorkExpireOpen(map,moment,expiredIds=null,recentClosed=null){
+  function ncWorkExpireOpen(map,moment,closedIds=null){
     if(!Number.isFinite(moment))return;
     for(const [id,work] of map){
       // V0.9.180: A valid, already-submitted deliverable awaits supervisor
@@ -4572,8 +4638,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       // Strictly later than the stated deadline: 09:00 is still on time,
       // 09:01 is overdue. A date-only deadline ends at 23:59:59.
       if(cutoff!==null&&moment>cutoff){
-        map.delete(id);if(expiredIds)expiredIds.add(id);
-        if(recentClosed)recentClosed.push({...work,status:'expired',result:'expired',note:work.note||'超过工作截止时间，自动作废'});
+        map.delete(id);if(closedIds)closedIds.add(id);
       }
     }
   }
@@ -4596,13 +4661,13 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
   function ncWorkProject(data){
     const map=new Map();let score=ncWorkGrade(data.baseScore)?data.baseScore:null,count=0,lastReview=null,invalidRefs=0;
     const events=data.events.slice().sort((a,b)=>a.sourceMid-b.sourceMid||a.sourceIndex-b.sourceIndex);
-    const seenEvents=new Set(),expiredWorkIds=new Set(),recentClosed=[];
+    const seenEvents=new Set(),closedWorkIds=new Set();
     let eventMoment=null;
     for(const ev of events){
       // A historical floor may have passed the deadline before a late update or
       // completion event. Void the assignment *before* applying that event.
       if(Number.isFinite(ev.storyMoment))eventMoment=ev.storyMoment;
-      ncWorkExpireOpen(map,eventMoment,expiredWorkIds,recentClosed);
+      ncWorkExpireOpen(map,eventMoment,closedWorkIds);
       // Reprocessing a hidden floor or loading a legacy duplicated archive
       // must never grant its performance delta more than once.
       if(Number.isInteger(ev.sourceMid)&&Number.isInteger(ev.sourceIndex)){
@@ -4613,7 +4678,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       if(ev.action==='assign'){
         const key=JSON.stringify([ev.name,ev.issuer,ev.department,ev.priority,ev.deadline,ev.description,ev.classification]);
         const id='ncwork_'+jobsHash(key).toLowerCase()+'_'+Math.max(0,ev.sourceMid)+'_'+ev.sourceIndex;
-        if(map.has(id))continue;
+        if(map.has(id)||closedWorkIds.has(id))continue;
         map.set(id,{id,name:ev.name,issuer:ev.issuer,department:ev.department,priority:ev.priority,
           deadline:ev.deadline,description:ev.description,classification:ev.classification,
           status:'in_progress',note:'',createdAt:ev.sourceMid});
@@ -4621,19 +4686,18 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
         const work=map.get(ev.work_id);
         // Historical updates after automatic expiry must not revive a task
         // or be reported as an unknown ID; genuinely wrong IDs still warn.
-        if(!work){if(!expiredWorkIds.has(ev.work_id))invalidRefs++;continue;}
+        if(!work){if(!closedWorkIds.has(ev.work_id))invalidRefs++;continue;}
         work.status=ev.status;
         if(ev.note)work.note=ev.note;
         for(const key of ['name','description','deadline','priority','issuer','department','classification'])
           if(Object.hasOwn(ev,key))work[key]=ev[key];
       }else if(ev.action==='close'){
         if(!map.has(ev.work_id)){
-          if(!expiredWorkIds.has(ev.work_id))invalidRefs++;
+          if(!closedWorkIds.has(ev.work_id))invalidRefs++;
           continue;
         }
-        const completed=map.get(ev.work_id);
-        recentClosed.push({...completed,status:ev.result,result:ev.result,note:ev.note||completed.note||'',finishedAt:ev.sourceMid});
-        map.delete(ev.work_id); // Closed tasks leave the active UI.
+        closedWorkIds.add(ev.work_id);
+        map.delete(ev.work_id); // Closed tasks are removed, not archived.
       }else if(ev.action==='review'){
         const delta=Number.isInteger(ev.score_delta)?ev.score_delta:NC_WORK_DELTA[ev.effect]?.[ev.weight];
         if(!Number.isInteger(delta)||score===null||
@@ -4644,20 +4708,26 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     }
     // Current scene time is authoritative for still-open work. Replaying
     // hidden floors does not revive already-overdue assignments.
-    ncWorkExpireOpen(map,ncWorkStoryClock(state.time),expiredWorkIds,recentClosed);
-    data.items=[...map.values()].slice(-64);data.recentClosed=recentClosed.slice(-5);data.score=score;data.reviewCount=count;data.lastReview=lastReview;
+    ncWorkExpireOpen(map,ncWorkStoryClock(state.time),closedWorkIds);
+    data.items=[...map.values()].slice(-64);data.score=score;data.reviewCount=count;data.lastReview=lastReview;
     if(invalidRefs)ncWorkError='有 '+invalidRefs+' 条工作事件引用了不存在的 work_id';
     else if(ncWorkError.startsWith('有 '))ncWorkError='';
     return data;
   }
   function ncWorkApplyIncremental(data,events,moment){
     const map=new Map(data.items.map(w=>[w.id,{...w}]));
-    const recent=Array.isArray(data.recentClosed)?data.recentClosed.slice(-5):[];
-    const knownClosed=new Set(recent.map(w=>w.id));
+    // The persisted message watermark excludes old assignments and reviews.
+    // Closed IDs are needed only within this incremental batch.
+    const knownClosed=new Set(),seenEvents=new Set();
     let score=data.score,count=data.reviewCount||0,lastReview=data.lastReview||null;
-    const expiredIds=new Set();
     for(const ev of events.slice().sort((a,b)=>a.sourceMid-b.sourceMid||a.sourceIndex-b.sourceIndex)){
-      ncWorkExpireOpen(map,Number.isFinite(ev.storyMoment)?ev.storyMoment:moment,expiredIds,recent);
+      if(Number.isSafeInteger(ev.sourceMid)&&Number.isSafeInteger(ev.sourceIndex)){
+        if(ev.sourceMid<=data.lastProcessedMessageId)continue;
+        const eventKey=ev.sourceMid+':'+ev.sourceIndex;
+        if(seenEvents.has(eventKey))continue;
+        seenEvents.add(eventKey);
+      }
+      ncWorkExpireOpen(map,Number.isFinite(ev.storyMoment)?ev.storyMoment:moment,knownClosed);
       if(ev.action==='assign'){
         const key=JSON.stringify([ev.name,ev.issuer,ev.department,ev.priority,ev.deadline,ev.description,ev.classification]);
         const id='ncwork_'+jobsHash(key).toLowerCase()+'_'+Math.max(0,ev.sourceMid)+'_'+ev.sourceIndex;
@@ -4671,7 +4741,6 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
           if(Object.hasOwn(ev,key))work[key]=ev[key];
       }else if(ev.action==='close'){
         const work=map.get(ev.work_id);if(!work)continue;
-        recent.push({...work,status:ev.result,result:ev.result,note:ev.note||work.note||'',finishedAt:ev.sourceMid});
         knownClosed.add(ev.work_id);map.delete(ev.work_id);
       }else if(ev.action==='review'){
         const delta=Number.isInteger(ev.score_delta)?ev.score_delta:NC_WORK_DELTA[ev.effect]?.[ev.weight];
@@ -4681,9 +4750,8 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
         lastReview={delta,reason:ev.reason,sourceMid:ev.sourceMid,effect:delta>0?'positive':delta<0?'negative':'neutral'};
       }
     }
-    ncWorkExpireOpen(map,Number.isFinite(moment)?moment:ncWorkStoryClock(state.time),expiredIds,recent);
+    ncWorkExpireOpen(map,Number.isFinite(moment)?moment:ncWorkStoryClock(state.time),knownClosed);
     data.items=[...map.values()].slice(-64);
-    data.recentClosed=[...new Map(recent.map(w=>[w.id,w])).values()].slice(-5);
     data.score=score;data.reviewCount=count;data.lastReview=lastReview;
   }
   function ncWorkModeAfter(current,text){
@@ -4746,7 +4814,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     }
     if(full){
       // Recompute from canonical chat, including hidden floors, then retain
-      // only active tasks, five latest closed snapshots and total score.
+      // only active tasks and the independent performance summary.
       if(opening){data.baseScore=opening.score;data.baseSourceMid=opening.sourceMid;}
       else if(data.baseScore===null||data.baseSourceMid===null||sourceIds.has(data.baseSourceMid)){
         data.baseScore=null;data.baseSourceMid=null;
@@ -4766,7 +4834,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       ncWorkApplyIncremental(data,fresh,storyMoment);
       data.partialHistory=true;
     }
-    data.lastProcessedMessageId=ordered.reduce((highest,m)=>Math.max(highest,Number.isSafeInteger(m.message_id)?m.message_id:-1),data.lastProcessedMessageId);
+    data.lastProcessedMessageId=ordered.reduce((highest,m)=>Math.max(highest,Number.isSafeInteger(m.message_id)?m.message_id:-1),full?-1:data.lastProcessedMessageId);
     if(JSON.stringify(data)!==previous)ncWorkSave();
     if(corpWorklogVisible)ncWorkRender();
   }
@@ -4910,7 +4978,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       }
     }
     data.items=entries.slice(-NETWORK_LIMIT);
-    if(JSON.stringify(data.items)!==before)networkSave();
+    if(JSON.stringify(data.items)===before||networkSave())ncReadPrune('network',data.items.map(ncReadNetworkKey));
     if(networkVisible){networkAcknowledge();networkRender();}
     refreshHomeNotifications();
   }
@@ -5046,7 +5114,8 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
   let cmHistoryShown=120,cmHistoryScrollRestore=null;
   let cmModalMode='create',cmModalGroupId=null;
   let cmSelectedMessageId=null;
-  const freshComms=()=>({version:1,chatScope:null,openingSignature:null,openingEpoch:0,threads:[],next_order:1,drafts:{},history_default_limit:60,deleted_story_ids:{}});
+  const NC_COMMS_STORAGE_LIMIT=200;
+  const freshComms=()=>({version:1,chatScope:null,openingSignature:null,openingEpoch:0,threads:[],next_order:1,drafts:{},history_default_limit:60,deleted_story_ids:{},trimmed_story_through:{}});
 
   // V0.9.26: independent male-lead dossier; full user-provided original text.
   // Do not alter the NPC home map, location prompting, messages or roleplay source.
@@ -5522,11 +5591,12 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
   // Proactively clean persisted Base64 on terminal startup and on chat switch,
   // even before the user opens the inbox. Do not modify messages or UI state.
   function cmPurgeEmbeddedAvatarsInStoredVars(){
+    const scope=chatIdentity();if(!scope)return false;
     try{
       if(typeof getVariables!=='function'||typeof replaceVariables!=='function')return false;
       const vars=getVariables({type:'chat'})||{};
       const stored=vars[COMMS_KEY];
-      if(!isObj(stored)||!Array.isArray(stored.threads))return false;
+      if(!cmStoredBelongs(stored,vars,scope)||!Array.isArray(stored.threads))return false;
       const data={...stored,threads:stored.threads.map(t=>isObj(t)?{...t}:t)};
       if(!cmStripAvatarPayloads(data))return false;
       replaceVariables({...vars,[COMMS_KEY]:data},{type:'chat'});
@@ -5554,9 +5624,8 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
         data.threads.push(t);changed=true;
       }
       const desired={kind:'private',title:preset.title,preset_id:preset.id,
-        character_id:preset.person_id||preset.id,sender_key:preset.id,
-        identity_role:preset.role,reply_style:preset.reply_style,
-        avatar_description:preset.avatar_description||''};
+        character_id:preset.person_id||preset.id,sender_key:preset.id};
+      for(const key of ['identity_role','reply_style','avatar_description'])if(Object.hasOwn(t,key)){delete t[key];changed=true;}
       for(const [key,value] of Object.entries(desired)){
         if(t[key]!==value){t[key]=value;changed=true;}
       }
@@ -5671,8 +5740,57 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     }
     return {items,count:items.reduce((n,x)=>n+x.rows.length,0)};
   }
+  // Store only recent messages; one compact replay checkpoint per channel, never
+  // one tombstone per automatically evicted story packet. A retained row is
+  // allowed even when its floor precedes the cutoff (e.g. a protected pending row).
+  function cmArchiveKey(t){return t.kind==='group'?'g:'+t.id:'p:'+(t.preset_id||t.sender_key||t.id);}
+  function cmProtectedMessage(m){return m.queued===true||m.pending===true||m.recall_pending===true;}
+  function cmTrimCheckpoint(raw){
+    return isObj(raw)?Object.fromEntries(Object.entries(raw).filter(([k,v])=>
+      /^(?:p|g):.{1,180}$/.test(k)&&isObj(v)&&Number.isSafeInteger(v.floor)&&v.floor>=-1&&
+      Number.isSafeInteger(v.openingEpoch)&&v.openingEpoch>=-1).map(([k,v])=>[k,{floor:v.floor,openingEpoch:v.openingEpoch}])):{};
+  }
+  function cmRecordTrim(checkpoints,t,rows,epoch){
+    const key=cmArchiveKey(t),old=checkpoints[key]||{floor:-1,openingEpoch:-1};
+    let floor=old.floor,openingEpoch=old.openingEpoch;
+    for(const m of rows){
+      if(!Number.isSafeInteger(m.story_origin_id)||m.story_origin_id<0)continue;
+      if(m.story_origin_id===0)openingEpoch=Math.max(openingEpoch,Number.isSafeInteger(m.opening_epoch)?m.opening_epoch:epoch);
+      else floor=Math.max(floor,m.story_origin_id);
+    }
+    if(floor>=0||openingEpoch>=0)checkpoints[key]={floor,openingEpoch};
+  }
+  function cmStoryTrimmed(data,t,row){
+    const key=cmArchiveKey(t||{kind:row.group_id?'group':'private',id:row.threadKey,preset_id:row.account_id,sender_key:row.sender_key});
+    const checkpoint=data.trimmed_story_through?.[key];if(!checkpoint)return false;
+    if(row.story_origin_id===0)return (row.opening_epoch||0)<=checkpoint.openingEpoch;
+    return Number.isSafeInteger(row.story_origin_id)&&row.story_origin_id<=checkpoint.floor;
+  }
+  function cmStoragePlan(data){
+    const checkpoints=cmTrimCheckpoint(data.trimmed_story_through),updates=[];
+    const threads=data.threads.map(t=>{
+      const original=t.messages||[],protectedCount=original.filter(cmProtectedMessage).length;
+      const completed=original.map((m,i)=>({m,i})).filter(x=>!cmProtectedMessage(x.m))
+        .sort((a,b)=>(Number(a.m.order)||0)-(Number(b.m.order)||0)||a.i-b.i);
+      const removeCount=Math.max(0,completed.length-Math.max(0,NC_COMMS_STORAGE_LIMIT-protectedCount));
+      const removed=new Set(completed.slice(0,removeCount).map(x=>x.i));
+      const messages=removed.size?original.filter((m,i)=>!removed.has(i)):original;
+      if(removed.size)cmRecordTrim(checkpoints,t,original.filter((m,i)=>removed.has(i)),data.openingEpoch||0);
+      const payload={...t,messages};
+      if(NC_COMMS_PRESETS.some(p=>p.id===t.preset_id))for(const key of ['identity_role','reply_style','avatar_description'])delete payload[key];
+      updates.push([t,messages]);return payload;
+    });
+    const payload={...data,threads,trimmed_story_through:checkpoints};
+    return {payload,apply(){for(const [t,messages] of updates)t.messages=messages;data.trimmed_story_through=checkpoints;}};
+  }
+  function cmReceiptKeys(data){return (data?.threads||[]).flatMap(t=>(t.messages||[]).filter(m=>m.role==='other'&&typeof m.id==='string').map(ncReadCommsKey));}
+  function cmIdentityField(t,key){
+    const p=NC_COMMS_PRESETS.find(p=>p.id===t?.preset_id);
+    return p?(key==='identity_role'?p.role:p[key]):t?.[key];
+  }
   function loadComms(){
     cmLastFailedRaw=null;
+    if(!chatIdentity()){commsData=freshComms();commsScope=null;return commsData;}
     try{
       const vars=typeof getVariables==='function'?(getVariables({type:'chat'})||{}):{};
       const stored=vars[COMMS_KEY],scope=chatIdentity();
@@ -5681,12 +5799,13 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       data.chatScope=scope;
       data.openingSignature=typeof data.openingSignature==='string'?data.openingSignature:null;
       data.openingEpoch=Number.isSafeInteger(data.openingEpoch)&&data.openingEpoch>=0?data.openingEpoch:0;
-      // Keep every persisted message on load. The AI history window and UI pagination
-      // are applied only when reading/displaying, never when restoring a save.
+      // Preserve pending messages on migration; completed history is compacted
+      // by the same transactional plan used by ordinary saves.
       data.threads=Array.isArray(data.threads)?data.threads.filter(t=>isObj(t)&&typeof t.id==='string'&&typeof t.title==='string').slice(0,200).map(t=>({...t,messages:Array.isArray(t.messages)?t.messages.filter(isObj):[]})):[];
       data.drafts=isObj(data.drafts)?data.drafts:{};
       data.history_default_limit=cmHistoryValidLimit(data.history_default_limit)||60;
       data.deleted_story_ids=isObj(data.deleted_story_ids)?data.deleted_story_ids:{};
+      data.trimmed_story_through=cmTrimCheckpoint(data.trimmed_story_through);
       for(const t of data.threads){
         if(t.history_limit!==undefined&&!cmHistoryValidLimit(t.history_limit))delete t.history_limit;
         if(typeof t.story_recap!=='string')delete t.story_recap;
@@ -5694,14 +5813,19 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       }
       data.next_order=Number.isInteger(data.next_order)&&data.next_order>0?data.next_order:1;
       commsData=data;commsScope=chatIdentity();
+      const contactChanged=cmReconcileFixedContacts(data);
+      const avatarChanged=cmStripAvatarPayloads(data);
+      // Migrate before marking old acknowledgements, so evicted rows never
+      // generate fresh persisted receipts. Leave original data intact on failure.
+      const compact=cmStoragePlan(data);
+      const needsCompact=JSON.stringify(compact.payload)!==JSON.stringify(stored);
+      if(scope&&(needsScopeSave||contactChanged||avatarChanged||needsCompact))saveComms();
       const earlierRead=[];
       for(const thread of data.threads)for(const message of thread.messages||[]){
         if(message?.role==='other'&&message.read===true&&typeof message.id==='string')earlierRead.push(ncReadCommsKey(message));
       }
       if(earlierRead.length)ncReadMark('comms',earlierRead);
-      const contactChanged=cmReconcileFixedContacts(data);
-      const avatarChanged=cmStripAvatarPayloads(data);
-      if(scope&&(needsScopeSave||contactChanged||avatarChanged))saveComms();
+      ncReadPrune('comms',cmReceiptKeys(data));
       return commsData;
     }catch(e){
       console.warn('[matsutake COMMS] 读取失败',e);
@@ -5715,7 +5839,11 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
       commsData.chatScope=commsScope;
       cmStripAvatarPayloads(commsData); // Guard every write, including old-save upgrades.
       const vars=getVariables({type:'chat'})||{};
-      replaceVariables({...vars,[COMMS_KEY]:commsData},{type:'chat'});
+      const plan=cmStoragePlan(commsData);
+      const receipts=ncReadCompacted(vars[NC_READ_RECEIPTS_KEY],commsScope,{
+        comms:cmReceiptKeys(plan.payload),contacts:ncCommsContactKeys(plan.payload)});
+      replaceVariables({...vars,[COMMS_KEY]:plan.payload,...(receipts?{[NC_READ_RECEIPTS_KEY]:receipts}:{})},{type:'chat'});
+      plan.apply();if(receipts)ncReadAdopt(receipts);
     }catch(e){console.warn('[matsutake COMMS] 保存失败',e);return false;}
     // UI refresh is best-effort and must not make a successful write look failed.
     try{
@@ -5920,7 +6048,18 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     for(const row of incoming)if(row.account_id&&!row.group_id)unlocked.add(row.account_id);
     const keys=new Set(incoming.map(row=>row.id));
     const readable=new Set(messages.filter(m=>m.role==='assistant').map(m=>String(m.message_id)));
-    const fullHistory=messages.some(m=>m.message_id===0)||messages.some(m=>m.message_id===1);
+    const sortedIds=messages.map(m=>Number(m.message_id)).sort((a,b)=>a-b);
+    const rawHistory=storyContext()?.chat;
+    const contiguous=sortedIds.every((id,i)=>id===i);
+    const highest=sortedIds.at(-1)??-1;
+    const authoritative=contiguous&&Array.isArray(rawHistory)&&rawHistory.length>0&&messages.length>=rawHistory.length;
+    const fullHistory=contiguous&&(authoritative||(!rawHistory?.length&&highest>=(commsData.story_history_floor??-1)));
+    if(authoritative&&highest<(commsData.story_history_floor??-1)){
+      for(const v of Object.values(commsData.trimmed_story_through||{}))v.floor=Math.min(v.floor,highest);
+      commsData.story_history_floor=highest;changed=true;
+    }else if(highest>(commsData.story_history_floor??-1)){
+      commsData.story_history_floor=highest;changed=true;
+    }
     for(const t of commsData.threads){
       const old=t.messages||[];
       const retained=old.filter(m=>!(m.story_origin_id!==undefined&&!keys.has(m.id)&&
@@ -5933,7 +6072,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
         thread=commsData.threads.find(t=>t.kind==='private'&&!t.preset_id&&t.title===row.title&&(!t.sender_key||t.sender_key===row.sender_key));
       }
       if(!thread){
-        if(row.group_id)continue;
+        if(row.group_id||cmStoryTrimmed(commsData,null,row))continue;
         if(commsData.threads.length>=150)continue;
         thread={id:row.threadKey,kind:'private',title:row.title,sender_key:row.sender_key,
           character_id:row.character_id,messages:[],created_at:'STORY',story_created:true};
@@ -5950,6 +6089,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
         Number.isInteger(m.sent_after_story_floor)&&
         (row.story_origin_id===m.sent_after_story_floor||row.story_origin_id===m.sent_after_story_floor+1)))continue;
       const previous=thread.messages.find(m=>m.id===row.id);
+      if(!previous&&cmStoryTrimmed(commsData,thread,row))continue;
       // Correct old v0.9.173 replay-imported timestamps once, in-place. Preserve
       // original message id, order, read receipt and manually sent packets.
       if(previous){
@@ -6120,7 +6260,7 @@ function commsStoryPrompt(){return '';}
     // Only established channels appear in the contact list. Keep locked fixed
     // accounts in storage so story unlocks can reveal them without data loss.
     const availableThreads=(commsData?.threads||[]).filter(t=>!t.preset_id||t.unlocked===true);
-    const threads=availableThreads.filter(t=>(isGroupTab(t,commsTab))&&(String(t.title||'')+' '+String(t.identity_role||'')+' '+String(t.sender_key||'')).toLowerCase().includes(commsSearch.toLowerCase()));
+    const threads=availableThreads.filter(t=>(isGroupTab(t,commsTab))&&(String(t.title||'')+' '+String(cmIdentityField(t,'identity_role')||'')+' '+String(t.sender_key||'')).toLowerCase().includes(commsSearch.toLowerCase()));
     root.getElementById('ncc-count').textContent=String(availableThreads.filter(t=>isGroupTab(t,commsTab)).length).padStart(2,'0')+' THREADS';
     const isGroup=commsTab==='group';
     root.getElementById('ncc-tab-private').classList.toggle('active',!isGroup);
@@ -6209,35 +6349,34 @@ function commsStoryPrompt(){return '';}
     const ids=new Set(threadIds.filter(id=>typeof id==='string'));
     const selected=commsData.threads.filter(t=>ids.has(t.id));
     if(selected.length!==ids.size)return false;
-    const previous={threads:commsData.threads,drafts:commsData.drafts,deleted:commsData.deleted_story_ids,
+    const previous={threads:commsData.threads,drafts:commsData.drafts,deleted:commsData.deleted_story_ids,trimmed:commsData.trimmed_story_through,
       fields:selected.filter(t=>t.preset_id).map(t=>[t,{...t}])};
-    const deleted={...(commsData.deleted_story_ids||{})};
+    const checkpoints=cmTrimCheckpoint(commsData.trimmed_story_through);
     let storyRows=[];
     try{storyRows=cmStoryIncomingRows(storyMessages());}
     catch(e){console.warn('[NC-COMMS] 批量删除：剧情去重扫描不可用',e);}
     for(const thread of selected){
-      for(const m of thread.messages||[])if(Number.isInteger(m.story_origin_id)&&typeof m.id==='string')deleted[m.id]=true;
-      // Some story packets were merged into manual outgoing messages and are
-      // not present in the stored rows; tombstone them to prevent re-import.
+      cmRecordTrim(checkpoints,thread,thread.messages||[],commsData.openingEpoch||0);
+      // Include story packets merged into manual outgoing messages; no per-row tombstone.
       for(const row of storyRows){
         const matches=thread.kind==='group'?row.group_id===thread.id:
           !row.group_id&&(row.threadKey===thread.id||
             (thread.sender_key&&row.sender_key===thread.sender_key)||
             (thread.preset_id&&row.account_id===thread.preset_id)||
             (!thread.preset_id&&!row.character_id&&row.title===thread.title));
-        if(matches&&typeof row.id==='string')deleted[row.id]=true;
+        if(matches)cmRecordTrim(checkpoints,thread,[row],commsData.openingEpoch||0);
       }
       if(thread.preset_id){
         thread.messages=[];delete thread.story_recap;delete thread.group_story_recap;
         delete thread.group_recap_members;delete thread.last_completed_batch_id;
       }
     }
-    commsData.deleted_story_ids=deleted;
+    commsData.trimmed_story_through=checkpoints;
     commsData.drafts={...(commsData.drafts||{})};
     for(const id of ids)delete commsData.drafts[id];
     commsData.threads=commsData.threads.filter(t=>t.preset_id||!ids.has(t.id));
     if(!saveComms()){
-      commsData.threads=previous.threads;commsData.drafts=previous.drafts;commsData.deleted_story_ids=previous.deleted;
+      commsData.threads=previous.threads;commsData.drafts=previous.drafts;commsData.deleted_story_ids=previous.deleted;commsData.trimmed_story_through=previous.trimmed;
       for(const [thread,fields] of previous.fields){
         for(const key of Object.keys(thread))if(!(key in fields))delete thread[key];
         Object.assign(thread,fields);
@@ -6277,7 +6416,7 @@ function commsStoryPrompt(){return '';}
     const card=cmEl('div','ncc-history-card');card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-label','聊天记录管理');
     const head=cmEl('div','ncc-history-head');head.append(cmEl('strong','', '◈ 通讯记录管理 / ARCHIVE'));
     const close=cmEl('button','ncc-archive-btn','×');close.type='button';close.setAttribute('aria-label','关闭记录管理');close.addEventListener('click',()=>shade.remove());head.append(close);card.append(head);
-    const help=cmEl('div','ncc-history-tip','按存档独立管理。累计梗概仅供 AI 记忆，不替换原聊天；清理原文时会同时清除受影响频道的旧梗概。');card.append(help);
+    const help=cmEl('div','ncc-history-tip','每个频道自动保留最近200条消息（待回复及待告知撤回优先保留）。累计梗概仅供 AI 记忆；手动清理原文时会清除受影响频道的旧梗概。');card.append(help);
     function field(title,element){const label=cmEl('label','ncc-history-field');label.append(cmEl('span','',title),element);card.append(label);return element;}
     const scope=doc.createElement('select');scope.setAttribute('aria-label','清理范围');
     const options=[{value:'all',label:'当前存档全部会话'},...commsData.threads.map(t=>({value:t.id,label:t.title+' · '+t.messages.length+'条'}))];
@@ -6444,6 +6583,7 @@ function commsStoryPrompt(){return '';}
     const t=cmThread(),input=root.getElementById('ncc-input');if(!t||!input||(t.preset_id&&t.unlocked!==true))return;
     const content=input.value.trim();if(!content)return;
     if(content.length>2000)return;
+    if(t.messages.filter(cmProtectedMessage).length>=NC_COMMS_STORAGE_LIMIT){root.getElementById('ncc-compose-note').textContent='待回复消息已达200条，请先触发回复或撤回部分消息。';return;}
     const originalInput=input.value,oldNext=commsData.next_order;
     const hadDraft=Object.prototype.hasOwnProperty.call(commsData.drafts,t.id),oldDraft=commsData.drafts[t.id];
     const order=commsData.next_order++;
@@ -6612,7 +6752,12 @@ function commsStoryPrompt(){return '';}
       const vars=getVariables({type:'chat'})||{};
       // Preserve other chat keys, including JOBS, NET and the current story profile.
       const affinityKey=ncAffinityStorageKey();
-      replaceVariables({...vars,[COMMS_KEY]:commsData,[affinityKey]:{...nextAffinity,chatScope:scope,openingSignature:ncAffinityOpeningSignature}},{type:'chat'});
+      const plan=cmStoragePlan(commsData);
+      const receipts=ncReadCompacted(vars[NC_READ_RECEIPTS_KEY],scope,{
+        comms:cmReceiptKeys(plan.payload),contacts:ncCommsContactKeys(plan.payload),
+        affinity:Object.keys(nextAffinity.values).map(id=>ncReadAffinityKey(nextAffinity,id))});
+      replaceVariables({...vars,[COMMS_KEY]:plan.payload,[affinityKey]:ncAffinityPayload(nextAffinity,scope),...(receipts?{[NC_READ_RECEIPTS_KEY]:receipts}:{})},{type:'chat'});
+      plan.apply();if(receipts)ncReadAdopt(receipts);
     }catch(e){console.warn('[NC-COMMS] 回复与好感联合保存失败',e);throw Error('回复与好感联合保存失败，待回复消息已保留');}
     // Only publish the staged affinity in memory AFTER the single successful write.
     ncAffinity=nextAffinity;ncAffinityScope=ncAffinityDataScope();
@@ -6708,7 +6853,7 @@ function commsStoryPrompt(){return '';}
   }
 
   async function cmTriggerGroupReply(){
-    if(cmReplyBusy||!commsData)return;
+    if(cmReplyBusy||!commsData||!chatIdentity()||commsScope!==chatIdentity())return;
     const thread=cmThread();if(!thread||thread.kind!=='group')return;
     const members=cmGroupMemberThreads(thread);
     if(members.length<2){root.getElementById('ncc-compose-note').textContent='GROUP UNAVAILABLE / 已解锁成员不足两人';return;}
@@ -6720,7 +6865,7 @@ function commsStoryPrompt(){return '';}
     const scope=chatIdentity(),snapshot=commsData,id=thread.id,openingAtRequest=ncAffinityOpeningSignature;
     const ids=new Set(pending.map(m=>m.id));
     const handles=members.map(t=>({sender_key:cmGroupMemberKey(t),name:t.title,character_id:t.character_id||null,
-      role:t.identity_role||'夜之城联系人',style:t.reply_style||'遵循真实人物设定'}));
+      role:cmIdentityField(t,'identity_role')||'夜之城联系人',style:cmIdentityField(t,'reply_style')||'遵循真实人物设定'}));
     const memberViews=members.map(t=>{const joined=Number(thread.member_join_orders?.[t.id]||0);
       return {sender_key:cmGroupMemberKey(t),joined_after:joined,history:cmHistoryWindow(thread.messages.filter(m=>Number(m.order||0)>=joined),cmHistoryLimit(thread)).map(m=>({order:m.order,
         sender_key:m.role==='user'?'USER':m.sender_key||'',name:m.role==='user'?'玩家':m.name||'',
@@ -6784,6 +6929,7 @@ function commsStoryPrompt(){return '';}
     finally{cmReplyBusy=false;cmReplyButtonState();if(!disposed&&commsScope===chatIdentity())syncStoryPrompt();}
   }
   async function cmTriggerReply(){
+    if(!chatIdentity()||commsScope!==chatIdentity())return;
     if(cmThread()?.kind==='group')return cmTriggerGroupReply();
     if(cmReplyBusy||!commsData)return;
     const t=cmThread();if(!t||(t.preset_id&&t.unlocked!==true))return;
@@ -6820,11 +6966,11 @@ function commsStoryPrompt(){return '';}
       NC_CITY_GUIDE_AI,
       NC_TECH_GUIDE_AI,
       NC_ECONOMY_GUIDE_AI,
-      '联系人：'+t.title+'；身份：'+(t.identity_role||'夜之城联系人')+'。',
+      '联系人：'+t.title+'；身份：'+(cmIdentityField(t,'identity_role')||'夜之城联系人')+'。',
       maleContactExtraPrompt(t.character_id||t.preset_id||t.sender_key||String(t.id||'').replace(/^matsutake_npc_/,'')),
-      '通讯风格：'+(t.reply_style||'遵守当前人物设定与实际关系。'),
+      '通讯风格：'+(cmIdentityField(t,'reply_style')||'遵守当前人物设定与实际关系。'),
       ...(dualAccountPrompt?[dualAccountPrompt]:[]),
-      ...(t.avatar_description?['头像：'+t.avatar_description+'（仅在谈到头像时参考）']:[]),
+      ...(cmIdentityField(t,'avatar_description')?['头像：'+cmIdentityField(t,'avatar_description')+'（仅在谈到头像时参考）']:[]),
       '玩家：'+(persona.name||'USER')+'。仅根据已知剧情、关系与通讯记录回应；不可代玩家发言或编造已发生互动。私人账号不自动意味着恋爱。',
       '使用自然、符合人物性格的短讯；不写旁白、动作、心理描写或姓名前缀。撤回事件按实际已读情况理解，不视作新消息。',
       ...(affinityPersonId?['仅当本次互动确实造成关系变化时，可增加"affinity_update":{"delta":本轮增减,"reason":"本次具体理由"}；不提供、不猜测累计好感总值，总值由终端脚本计算。单次增减范围[-3,+3]，无变化时省略。聊天内容禁止直接提及好感数值或阶段区间。']:[]),
@@ -7568,6 +7714,12 @@ function commsStoryPrompt(){return '';}
       return !events.some(e=>e.action===(mode==='arasaka'?'assign':'create')&&e.sourceMid===item.createdAt);
     }).map(item=>keyPrefix+'active:'+item.id);
     return [...new Set([...eventKeys,...activeKeys])];
+  }
+  function ncPruneTaskReceipts(){
+    if(!chatIdentity())return;
+    const jobs=jobsLoad();
+    ncReadPrune('jobs',(jobs.items||[]).map(x=>ncReadJobKey(x.id)));
+    ncReadPrune('task_alerts',[...ncTaskNoticeKeys('mercenary'),...ncTaskNoticeKeys('arasaka')]);
   }
   function ncTaskUnreadCount(mode){
     const receipts=ncReadReceipts().task_alerts;
@@ -9002,16 +9154,22 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
 #nc-panel[data-phone-mode="mercenary"].nc-compact .nmp-idblock h3{font-size:26px!important}
 `;
 
+  // World archive: independent corporate palette, based on the original archive rules.
+  const NC_CORP_WORLD_ARCHIVE_STYLE="#nc-panel:where([data-phone-mode=\"arasaka\"]) .nc-world-page[hidden]{display:none!important;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .nc-world-page{position:absolute;z-index:12;inset:0;display:flex;flex-direction:column;min-height:0;overflow:hidden;background:linear-gradient(165deg,rgba(5,14,20,.98),rgba(6,11,20,.98)),var(--bg-image);color:#e5ebeb;font-family:\"Microsoft YaHei\",\"Segoe UI\",sans-serif;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 14px 10px;border-bottom:2px solid #c74952;background:rgba(10,22,30,.94);flex:none;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav button{font-size:11px;font-weight:800;color:#75edf3;border:1px solid #447d89;background:#0d2732;padding:7px 10px;cursor:pointer;touch-action:manipulation;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav button:focus-visible,#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump button:focus-visible{outline:2px solid #f6cd69;outline-offset:1px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav-title{min-width:0;display:flex;flex-direction:column;gap:3px;text-align:left;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav-title strong{font:800 13px Consolas,monospace;letter-spacing:.06em;color:#79eaf2;white-space:nowrap;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav-title i{font-style:normal;color:#f05d64;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav-title small{font:8px Consolas,monospace;color:#8aa8b0;letter-spacing:.06em;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-nav-signal{font:800 10px Consolas,monospace;white-space:nowrap;color:#edc875;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 14px 18px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4c818e #08141c;-webkit-overflow-scrolling:touch;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner{padding:18px 1px 14px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner>small{color:#7299a4;font:800 9px Consolas,monospace;letter-spacing:.07em;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner-head{display:flex;align-items:center;gap:13px;margin-top:12px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner-mark{flex:0 0 auto;display:grid;place-items:center;width:75px;height:75px;border:2px solid #dd535a;background:radial-gradient(circle,rgba(180,42,52,.26),transparent 69%),#0b1b24;font:900 21px Consolas,monospace;color:#f25d66;clip-path:polygon(10% 0,100% 0,100% 90%,90% 100%,0 100%,0 10%);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner h2{font-size:23px;line-height:1.08;letter-spacing:.025em;margin:0;color:#f3eee9;font-weight:900;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner h2 em{font-style:normal;color:#ed5965;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner p{margin:7px 0 0;font-size:12px;font-weight:800;color:#6fe8ed;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner-rule{display:flex;align-items:center;gap:9px;margin-top:15px;font:9px Consolas,monospace;color:#91b0bb;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-banner-rule i{height:2px;flex:1;background:linear-gradient(90deg,#eb565f,#70eaf5);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-head{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #a84452;padding:11px 0 6px;font-size:12px;font-weight:900;color:#78eef3;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-head small{font:8px Consolas,monospace;color:#79949c;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#315760 transparent;padding:6px 0 13px;overscroll-behavior-x:contain;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump button{flex:none;min-height:32px;background:rgba(15,40,52,.88);border:1px solid #386b76;color:#bbd5d9;padding:5px 9px;white-space:nowrap;font:700 10px \"Microsoft YaHei\",sans-serif;cursor:pointer;touch-action:manipulation;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump button:hover{border-color:#6be6f0;color:#69ecf3;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-document{padding-bottom:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-section{margin:0 0 12px;padding:0 10px 12px;background:linear-gradient(145deg,rgba(11,30,40,.84),rgba(7,16,26,.72));border:1px solid rgba(80,163,176,.32);border-left:3px solid #52cedd;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-section:first-child{border-left-color:#ef5b64;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-heading{margin:0 -10px 10px;padding:11px 10px 9px;background:linear-gradient(90deg,rgba(47,81,95,.30),transparent);border-bottom:1px solid rgba(97,233,245,.16);font-size:14px;font-weight:900;color:#75e8f2;line-height:1.45;overflow-wrap:anywhere;scroll-margin-top:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-heading.cnw-tier{color:#ecc56a;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-section:first-child .ncw-heading{color:#f4d89c;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-item{position:relative;padding:3px 0 7px 15px;color:#d4dfe1;font-size:12px;line-height:1.82;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-item:before{content:\"◆\";position:absolute;left:0;top:8px;color:#ef5b63;font:8px Consolas;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-item.ncw-nested{margin-left:9px;padding-left:13px;font-size:11.6px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-item.ncw-nested:before{content:\"›\";font-size:15px;top:4px;color:#60dae4;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-item.ncw-subtitle{font-weight:800;color:#eec67a;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-item strong{color:#eecb88;font-weight:800;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-paragraph{margin:0 0 9px;color:#d7e5e6;font-size:12px;line-height:1.82;white-space:pre-wrap;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-footer{font:700 9px Consolas,monospace;text-align:center;color:#7697a2;padding:9px 0 4px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-nav{padding:8px 10px;gap:7px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-nav-title strong{font-size:12px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-nav-signal{font-size:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-scroll{padding:0 10px 12px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-banner{padding:13px 1px 10px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-banner h2{font-size:19px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-banner-mark{width:62px;height:62px;font-size:18px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-section{padding:0 9px 10px;margin-bottom:10px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-heading{margin:0 -9px 8px;padding:9px;font-size:13px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-item{font-size:11.5px;line-height:1.78;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-directory[hidden],#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader[hidden],#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-section[hidden]{display:none!important;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-directory{display:flex;flex-direction:column;min-height:100%;padding:0 0 12px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-directory .ncw-banner{padding:23px 0 15px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-directory .ncw-banner-head{margin-top:15px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-head{border-top:1px solid rgba(235,85,95,.5);margin-top:7px;padding:13px 0 5px;font-size:15px;letter-spacing:.04em;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-head small{color:#e5bd6a;font:700 10px Consolas,monospace;white-space:nowrap;letter-spacing:.05em;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-desc{margin:0 0 13px;font-size:11px;line-height:1.65;color:#9db8bf;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 0 14px;overflow:visible;align-content:start;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump .ncw-index-card{appearance:none;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;position:relative;min-height:113px;min-width:0;padding:12px 11px 11px;border:1px solid #487481;background:linear-gradient(150deg,rgba(18,42,52,.93),rgba(7,20,28,.94));box-shadow:inset 2px 0 rgba(244,87,97,.83);color:#e5eded;white-space:normal;text-align:left;touch-action:manipulation;transition:border-color .2s,background .2s,transform .16s;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump .ncw-index-card:focus-visible{outline:2px solid #f5c866;outline-offset:2px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-jump .ncw-index-card:hover{border-color:#79eaf2;background:linear-gradient(150deg,rgba(31,65,76,.95),rgba(8,24,33,.96));transform:translateY(-1px);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-meta{display:flex;justify-content:space-between;width:100%;align-items:center;gap:5px;font:700 10px Consolas,monospace;color:#df626c;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-open{font-size:14px;font-weight:900;color:#75e9f1;line-height:1;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-title{display:block;margin:12px 0 5px;font:800 15px/1.25 \"Microsoft YaHei\",\"Segoe UI\",sans-serif;color:#f2ede5;letter-spacing:.02em;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-summary{display:block;color:#9db9c0;font:400 10px/1.5 \"Microsoft YaHei\",sans-serif;overflow-wrap:anywhere;min-height:15px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-foot{margin-top:auto;padding:11px 0 6px;border-top:1px solid rgba(85,171,180,.28);font:700 9px/1.6 Consolas,monospace;color:#709ca6;text-align:center;letter-spacing:.04em;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader{display:block;padding:0 0 10px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-readerbar{display:flex;gap:8px;justify-content:space-between;align-items:center;min-height:48px;padding:13px 0 11px;border-bottom:1px solid rgba(88,214,225,.35);margin-bottom:12px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-back{border:1px solid #6be9f1;background:#0b2834;color:#77edf3;min-height:35px;padding:7px 12px;font:800 12px \"Microsoft YaHei\",sans-serif;cursor:pointer;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-back:focus-visible,#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-back-bottom:focus-visible{outline:2px solid #f7cb6d;outline-offset:2px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader-counter{font:700 10px Consolas,monospace;color:#eac476;white-space:nowrap;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-document{padding:0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-section{margin-bottom:0;padding:0 12px 13px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-heading{font-size:19px;line-height:1.42;padding:13px 12px 12px;margin:0 -12px 13px;color:#78ebf3;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-tier-heading{font-size:14px;line-height:1.5;color:#f4ca73;margin:15px -2px 11px;padding:10px 2px 8px;border-bottom:1px solid rgba(234,195,105,.25);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader-actions{display:flex;justify-content:center;margin-top:12px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-back-bottom{padding:10px 15px;border:1px solid #447d88;background:#0e2935;color:#75e9f2;font-size:12px;font-weight:800;cursor:pointer;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-item{font-size:12px;line-height:1.85;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-directory .ncw-banner{padding:15px 0 11px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-index-head{font-size:14px;padding-top:11px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-jump{gap:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-jump .ncw-index-card{min-height:108px;padding:10px 9px 9px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-index-title{font-size:14px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-index-summary{font-size:9.5px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-reader .ncw-heading{font-size:17px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-reader .ncw-item{font-size:11.7px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-subchapter{font-size:14px;line-height:1.5;font-weight:800;color:#eec778;margin:18px -1px 11px;padding:10px 2px 8px;border-bottom:1px solid rgba(235,198,110,.32);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-agency-heading{font-size:13px;line-height:1.55;font-weight:800;color:#74e6f1;margin:14px 0 6px;padding:8px 9px;border-left:2px solid #eb6671;background:rgba(13,37,48,.62);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-item.ncw-numbered{padding-left:18px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-item.ncw-numbered:before{content:\"▸\";color:#e3bf68;font-size:12px;top:3px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader .ncw-item.ncw-subtitle{margin-top:10px;color:#e8c47e;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-subchapter{font-size:13px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-group{min-width:0;margin:0 0 13px;overflow:hidden;border:1px solid rgba(88,147,154,.38);border-left:3px solid rgba(105,206,215,.7);background:linear-gradient(135deg,rgba(13,37,47,.94),rgba(11,25,34,.91));}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-header{padding:11px 13px 10px;border-bottom:1px solid rgba(97,153,161,.26);background:linear-gradient(90deg,rgba(44,93,102,.23),transparent);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-kicker{display:block;color:#7fd8df;font:800 9px/1.5 Consolas,monospace;letter-spacing:.09em;margin-bottom:4px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-title{margin:0;color:#f5e6d6;font-size:13.6px;font-weight:850;line-height:1.55;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry{margin:0 12px;padding:10px 1px;min-width:0;border-bottom:1px solid rgba(96,153,159,.16);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry:last-child{border-bottom:0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry-pair{display:flex;flex-direction:column;align-items:stretch;gap:3px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-label{display:block;width:100%;color:#e6c785;font-size:11.6px;line-height:1.68;font-weight:850;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-copy{margin:0;color:#d1e0e3;font-size:11.9px;line-height:1.83;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap;min-width:0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry-pair .ncw-topic-copy{width:100%;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry-text{display:flex;align-items:start;gap:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry-text:before{content:\"•\";color:#75c9d3;font-size:13px;line-height:1.67;flex:none;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-ordinal{color:#8fd3d7;font:800 10px/1.65 Consolas,monospace;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-entry-text .ncw-topic-ordinal{margin-right:2px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-minor{margin:12px 12px 2px;padding:5px 8px;border-left:2px solid rgba(224,186,112,.76);background:rgba(112,87,54,.15);color:#e7cd98;font-size:11.2px;font-weight:850;line-height:1.5;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-divider{margin:19px 0 11px;padding:9px 11px;border-left:3px solid #e5bb7a;background:linear-gradient(90deg,rgba(95,66,39,.22),transparent);color:#efd09c;font-size:12.5px;font-weight:850;line-height:1.55;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-group[data-topic-kind=\"tier\"]{border-left-color:#c9a373;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-group[data-topic-kind=\"tier\"] .ncw-topic-kicker{color:#dfbb87;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-group[data-topic-kind=\"tier\"] .ncw-topic-header{background:linear-gradient(90deg,rgba(110,75,42,.27),transparent);}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-group{background:linear-gradient(130deg,rgba(38,26,33,.98),rgba(18,18,24,.95));border-color:#4b323e;border-left-color:#b66f86;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-header{background:linear-gradient(90deg,rgba(103,51,69,.23),transparent);border-bottom-color:#543743;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-kicker{color:#c996a6;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-title{color:#f0dfe3;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-entry{border-bottom-color:rgba(178,106,127,.19);}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-label{color:#e0b0bd;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-copy{color:#d5c8cc;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-entry-text:before,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-ordinal{color:#b78b9a;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-minor{background:rgba(113,54,73,.2);border-left-color:#b86f84;color:#e7b9c6;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-divider{background:linear-gradient(90deg,rgba(103,53,69,.23),transparent);border-left-color:#b66d83;color:#ebbdc7;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-group[data-topic-kind=\"tier\"]{border-left-color:#b6879a;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-group[data-topic-kind=\"tier\"] .ncw-topic-kicker{color:#caa0ae;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-topic-group[data-topic-kind=\"tier\"] .ncw-topic-header{background:linear-gradient(90deg,rgba(107,56,72,.25),transparent);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-topic-header{padding:9px 10px 8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-topic-entry{margin:0 9px;padding:8px 0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-topic-entry-pair{gap:3px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-topic-label{font-size:11px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-topic-copy{font-size:11.4px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-topic-minor{margin:10px 9px 2px;}\n@media (max-width:420px){#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-topic-copy{font-size:11.5px;}}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-section-title{font-size:12.5px;line-height:1.5;color:#efc982;font-weight:900;letter-spacing:.025em;margin:17px 0 10px;padding:8px 9px 8px 11px;border-left:3px solid #e8bc79;border-bottom:1px solid rgba(229,192,127,.23);background:linear-gradient(90deg,rgba(85,64,43,.18),transparent);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-card{min-width:0;margin:0 0 10px;padding:12px 13px 11px;border:1px solid rgba(74,134,141,.36);border-left:3px solid rgba(106,218,227,.75);background:linear-gradient(122deg,rgba(11,36,45,.90),rgba(10,22,31,.87));}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-card-header{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;row-gap:6px;margin:0 0 7px;min-width:0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-type{padding:2px 5px;border:1px solid rgba(95,170,175,.32);color:#79dce6;background:rgba(36,111,126,.14);font:750 9px/1.35 Consolas,monospace;letter-spacing:.04em;flex-shrink:0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-number{color:#ecb96e;font:800 10px/1.4 Consolas,monospace;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-name{min-width:0;color:#f0e7da;font-size:13px;font-weight:850;line-height:1.5;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-body{margin:0;color:#cddce0;font-size:11.9px;line-height:1.86;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-lead{margin:4px 0 14px;padding:11px 13px;background:rgba(20,52,61,.61);border:1px solid rgba(83,143,154,.35);border-left:3px solid #d5b079;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-lead-label{display:block;color:#edc17f;font-size:12px;margin-bottom:6px;font-weight:850;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-dossier-lead-body{margin:0;color:#cbdde0;font-size:11.9px;line-height:1.83;overflow-wrap:anywhere;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-section-title{color:#e1b9c2;border-left-color:#b4647d;border-bottom-color:rgba(173,107,126,.34);background:linear-gradient(90deg,rgba(109,49,68,.20),transparent);}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-card{background:linear-gradient(125deg,rgba(37,25,32,.97),rgba(20,18,25,.94));border-color:#49323c;border-left-color:#b76581;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-type{border-color:#86546b;background:rgba(147,65,89,.18);color:#e5aebd;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-number{color:#d7a1ad;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-name{color:#f3e0e4;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-body{color:#d5c7ce;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-lead{background:rgba(54,32,44,.63);border-color:#63414f;border-left-color:#c17d91;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-lead-label{color:#e7b9c2;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-dossier-lead-body{color:#d3c0c8;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-dossier-card{padding:10px 10px 9px;margin-bottom:9px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-dossier-name{font-size:12.5px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-dossier-body{font-size:11.4px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-dossier-lead{padding:9px 10px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-group{display:flex;flex-direction:column;gap:10px;margin:16px 0 20px;min-width:0;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-heading{padding:11px 12px 10px;background:linear-gradient(110deg,rgba(66,34,46,.8),rgba(13,30,39,.72));border:1px solid rgba(235,108,118,.37);border-left:3px solid var(--red,#ee6370);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-eyebrow{display:block;color:#d79b9d;font:800 9px/1.5 Consolas,monospace;letter-spacing:.1em;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-title{margin:3px 0 0;color:#f2e1d6;font-size:14px;font-weight:900;line-height:1.45;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-card{min-width:0;padding:12px 12px 10px;border:1px solid rgba(88,133,141,.39);border-left:2px solid rgba(113,207,211,.78);background:linear-gradient(138deg,rgba(16,38,48,.93),rgba(12,22,32,.92));}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-card-header{display:flex;flex-direction:column;gap:5px;align-items:flex-start;padding-bottom:3px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-label{display:inline-block;padding:2px 6px;color:#ffe2a4;background:rgba(190,139,70,.16);border:1px solid rgba(221,177,106,.34);font-size:10px;font-weight:800;line-height:1.5;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-pair{display:block;width:100%;color:#f0e5e2;font-size:12.5px;font-weight:850;line-height:1.6;overflow-wrap:anywhere;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-detail{display:grid;grid-template-columns:32px minmax(0,1fr);gap:8px;align-items:start;border-top:1px solid rgba(103,152,156,.18);padding-top:8px;margin-top:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-detail-label{color:#7edce1;font-size:10.5px;line-height:1.75;white-space:nowrap;font-weight:900;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-detail-text{color:#cbdce0;font-size:11.6px;line-height:1.85;overflow-wrap:anywhere;word-break:break-word;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-subtitle{margin:6px 0 0;border-left:2px solid #e7c07c;padding:7px 9px;color:#f3d59b;background:rgba(89,62,33,.18);font-size:12px;font-weight:850;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-conflict-note{margin:1px 0 0;padding:8px 10px;color:#a6bdc5;background:rgba(10,32,38,.7);border-left:2px solid rgba(216,166,94,.58);font-size:11px;line-height:1.7;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-heading{background:linear-gradient(120deg,#2d1d24,#161219);border-color:#68414e;border-left-color:#b76278;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-eyebrow{color:#bd8797;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-title{color:#f5e0e4;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-card{background:linear-gradient(130deg,#24191f,#141319);border-color:#49313d;border-left-color:#b36d80;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-label{color:#ebc4cc;border-color:#875665;background:rgba(133,69,89,.18);}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-pair{color:#f1e0e3;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-detail{border-top-color:rgba(168,103,123,.2);}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-detail-label{color:#d8a7b4;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-detail-text{color:#d6c6cb;}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-subtitle{color:#deb1bc;border-left-color:#a8667a;background:rgba(97,47,64,.2);}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-conflict-note{color:#bfaeb2;background:rgba(46,30,38,.6);border-left-color:#9f6976;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-conflict-group{gap:8px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-conflict-card{padding:10px 10px 9px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-conflict-detail-text{font-size:11.3px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-price-subhead{font:800 11px/1.5 Consolas,monospace;letter-spacing:.04em;color:#75e8f2;margin:14px 0 7px;padding:7px 9px;border-left:2px solid #efc771;background:rgba(12,40,48,.7);}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-price-subhead{font-size:10px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-focus-node{background:rgba(106,236,242,.11)!important;outline:1px solid rgba(106,236,242,.48);outline-offset:3px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-return-male{min-height:37px;border:1px solid rgba(235,195,108,.7);background:rgba(68,46,25,.48);color:#ffe19f;font:800 12px \"Microsoft YaHei\",sans-serif;cursor:pointer;padding:8px 11px;touch-action:manipulation;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-return-male[hidden]{display:none!important;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-return-male:focus-visible{outline:2px solid #7ef0f8;outline-offset:2px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-reader-actions{display:flex;gap:9px;flex-wrap:wrap;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]).nc-compact .ncw-return-male{font-size:11px;}\n#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-corp-hero,#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-corp-reader-hero,#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-corp-reader-kicker,#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-corp-pager,#nc-panel:where([data-phone-mode=\"arasaka\"]) .ncw-index-thumb{display:none}\n#nc-panel[data-phone-mode=\"arasaka\"] .nc-world-page{background:linear-gradient(165deg,#100d12,#080a0e)!important;color:#ece1df!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .nc-world-page>.ncw-nav{display:none!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .nc-world-page .ncw-scroll{padding:0 10px 12px!important;scrollbar-color:#864452 #100e12!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-directory{padding:0 0 12px!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-directory .ncw-banner{display:none!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero{display:flex;flex-direction:column;min-height:163px;position:relative;overflow:hidden;padding:10px 12px 0;border:1px solid #763642;background:linear-gradient(90deg,rgba(8,9,14,.84),rgba(10,8,12,.14) 80%),url(\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgMzYwIiBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJ4TWlkWU1pZCBzbGljZSI+CjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0ic2t5IiB4Mj0iMCIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiMxNzFlMjciLz48c3RvcCBvZmZzZXQ9Ii41MiIgc3RvcC1jb2xvcj0iIzIwMjMyYiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzMxMGMxNyIvPjwvbGluZWFyR3JhZGllbnQ+PHJhZGlhbEdyYWRpZW50IGlkPSJnbG93Ij48c3RvcCBzdG9wLWNvbG9yPSIjYzM0NTYwIiBzdG9wLW9wYWNpdHk9Ii40NiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2JjMGUyYyIgc3RvcC1vcGFjaXR5PSIwIi8+PC9yYWRpYWxHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImZvZyIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjMjEwODExIiBzdG9wLW9wYWNpdHk9IjAiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM5ZDFkMzAiIHN0b3Atb3BhY2l0eT0iLjQiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz4KPHJlY3Qgd2lkdGg9Ijk2MCIgaGVpZ2h0PSIzNjAiIGZpbGw9InVybCgjc2t5KSIvPjxjaXJjbGUgY3g9IjYwMCIgY3k9IjI0MCIgcj0iMzUwIiBmaWxsPSJ1cmwoI2dsb3cpIi8+CjxwYXRoIGQ9Ik0wIDE4MCBRMTYwIDEyMCAyOTAgMTgwIFQ1OTAgMTcyIFQ5NjAgMTU1IiBmaWxsPSJub25lIiBzdHJva2U9IiNkMmE2YWIiIHN0cm9rZS1vcGFjaXR5PSIuMDgiIHN0cm9rZS13aWR0aD0iMjIiLz4KPHJlY3QgeD0iLTgiIHk9IjIzMCIgd2lkdGg9IjQ3IiBoZWlnaHQ9IjEzMCIgZmlsbD0iIzBmMTExNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIyOSIgeT0iMjk0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5IiB5PSIzMjgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjE5IiB5PSIzNDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjI5IiB5PSIzNDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQwIiB5PSIxNjAiIHdpZHRoPSI0OCIgaGVpZ2h0PSIyMDAiIGZpbGw9IiMwZjExMTUiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNTciIHk9IjE3MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjciIHk9IjE5MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDciIHk9IjIyNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNjciIHk9IjIyNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNTciIHk9IjI0MSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjY3IiB5PSIyNDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijc3IiB5PSIyNDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0NyIgeT0iMjc1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI1NyIgeT0iMjc1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0NyIgeT0iMjkyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI1NyIgeT0iMzA5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI2NyIgeT0iMzI2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI3NyIgeT0iMzI2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNNDIgMTczaDQ0IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik00MiAyNTNoNDQiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTQyIDMzM2g0NCIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI4OCIgeT0iMTkzIiB3aWR0aD0iNTAiIGhlaWdodD0iMTY3IiBmaWxsPSIjMGYxMTE1IiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjEwNSIgeT0iMjA2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxMTUiIHk9IjI0MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjEyNSIgeT0iMjQwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxMDUiIHk9IjI1NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjEwNSIgeT0iMjkxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIxMDUiIHk9IjMwOCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTUiIHk9IjMyNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMTA1IiB5PSIzMjUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIxMzYiIHk9IjEyMCIgd2lkdGg9IjQyIiBoZWlnaHQ9IjI0MCIgZmlsbD0iIzBhMGEwZiIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIxNDMiIHk9IjEzMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTUzIiB5PSIxMzMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjE3MyIgeT0iMTMzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxNDMiIHk9IjE1MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTUzIiB5PSIxNTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIxNzMiIHk9IjE2NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMTYzIiB5PSIxODQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIxNTMiIHk9IjIwMSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTUzIiB5PSIyMTgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjE2MyIgeT0iMjE4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIxNzMiIHk9IjIzNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTczIiB5PSIyNTIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjE1MyIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIxNjMiIHk9IjI2OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjE1MyIgeT0iMjg2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMTQzIiB5PSIzMDMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjE1MyIgeT0iMzAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIxNjMiIHk9IjMwMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTYzIiB5PSIzMjAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjE3MyIgeT0iMzIwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxNzMiIHk9IjMzNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC44NSIvPjxwYXRoIGQ9Ik0xMzggMTMzaDM4IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik0xMzggMjEzaDM4IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjE4NCIgeT0iMjE1IiB3aWR0aD0iNDMiIGhlaWdodD0iMTQ1IiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjIwMSIgeT0iMjQ1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIyMjEiIHk9IjI0NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjIyMSIgeT0iMjc5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMTkxIiB5PSIyOTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjIxMSIgeT0iMzEzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIyMzIiIHk9IjY2IiB3aWR0aD0iMzgiIGhlaWdodD0iMjk0IiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjI0OSIgeT0iMTgxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIyMzkiIHk9IjE5OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMjQ5IiB5PSIyMTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjI0OSIgeT0iMjgzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIyMzkiIHk9IjMxNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMjU5IiB5PSIzMTciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxwYXRoIGQ9Ik0yMzQgNzloMzQiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTIzNCAyMzloMzQiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iMjgwIiB5PSIxNzEiIHdpZHRoPSI1NiIgaGVpZ2h0PSIxODkiIGZpbGw9IiMwYTBjMTAiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iMzE3IiB5PSIxODQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzMjciIHk9IjE4NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzA3IiB5PSIyMDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjMxNyIgeT0iMjAxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMjg3IiB5PSIyMTgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjI5NyIgeT0iMjE4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMzA3IiB5PSIyMTgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjMyNyIgeT0iMjM1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzMTciIHk9IjI1MiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMjg3IiB5PSIyNjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjI5NyIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIzMDciIHk9IjI2OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzE3IiB5PSIyNjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjMyNyIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIzMTciIHk9IjI4NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjMxNyIgeT0iMzAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzMTciIHk9IjMyMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjMxNyIgeT0iMzM3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNMjgyIDE4NGg1MiIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNMjgyIDM0NGg1MiIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSIzMjgiIHk9IjE0NiIgd2lkdGg9IjQ3IiBoZWlnaHQ9IjIxNCIgZmlsbD0iIzEwMTAxNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIzMzUiIHk9IjE1OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMzU1IiB5PSIxNzYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjM2NSIgeT0iMTkzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIzNDUiIHk9IjIxMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzY1IiB5PSIyMTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjM1NSIgeT0iMjI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMzY1IiB5PSIyMjciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzNjUiIHk9IjI0NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzM1IiB5PSIyNjEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjM2NSIgeT0iMjc4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzMzUiIHk9IjMxMiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzQ1IiB5PSIzMjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzNjUiIHk9IjMyOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMzM1IiB5PSIzNDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzNTUiIHk9IjM0NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHBhdGggZD0iTTMzMCAyMzloNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTMzMCAzMTloNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iMzc2IiB5PSIzOCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjMyMiIgZmlsbD0iIzBmMTExNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIzODMiIHk9IjUxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDEzIiB5PSI2OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjM5MyIgeT0iODUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0MDMiIHk9Ijg1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI0MTMiIHk9IjEwMiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzgzIiB5PSIxMTkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjM5MyIgeT0iMTE5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzOTMiIHk9IjE1MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDEzIiB5PSIxNTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0MTMiIHk9IjIwNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzgzIiB5PSIyMzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjM5MyIgeT0iMjM4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDAzIiB5PSIyMzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjQxMyIgeT0iMjM4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIzODMiIHk9IjI1NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzkzIiB5PSIyNTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQwMyIgeT0iMjU1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMzkzIiB5PSIyNzIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0MTMiIHk9IjI3MiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzgzIiB5PSIyODkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQwMyIgeT0iMjg5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDEzIiB5PSIyODkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjM4MyIgeT0iMzA2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIzOTMiIHk9IjMwNiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDAzIiB5PSIzMDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQxMyIgeT0iMzQwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cGF0aCBkPSJNMzc4IDUxaDQ0IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjQyNCIgeT0iMTc4IiB3aWR0aD0iNDgiIGhlaWdodD0iMTgyIiBmaWxsPSIjMGYxMTE1IiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjQzMSIgeT0iMTkxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI0NjEiIHk9IjIwOCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDUxIiB5PSIyNzYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ2MSIgeT0iMjc2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0NDEiIHk9IjMxMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDYxIiB5PSIzMTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQ0MSIgeT0iMzI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI0MzEiIHk9IjM0NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDQxIiB5PSIzNDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxwYXRoIGQ9Ik00MjYgMjcxaDQ0IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjQ3MiIgeT0iODYiIHdpZHRoPSIzNyIgaGVpZ2h0PSIyNzQiIGZpbGw9IiMwYTBhMGYiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNDc5IiB5PSIxMTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjQ4OSIgeT0iMTE2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDk5IiB5PSIxMTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ3OSIgeT0iMTMzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI0ODkiIHk9IjE2NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDc5IiB5PSIxODQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjQ4OSIgeT0iMTg0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI0NzkiIHk9IjIwMSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDg5IiB5PSIyMDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ5OSIgeT0iMjE4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0NzkiIHk9IjIzNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDk5IiB5PSIyMzUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ5OSIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0OTkiIHk9IjI4NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNDg5IiB5PSIzMDMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ5OSIgeT0iMzIwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0ODkiIHk9IjMzNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDk5IiB5PSIzMzciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxwYXRoIGQ9Ik00NzQgOTloMzMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTQ3NCAyNTloMzMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iNTIwIiB5PSIyMDAiIHdpZHRoPSI0MiIgaGVpZ2h0PSIxNjAiIGZpbGw9IiMxNTEwMTciIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNTI3IiB5PSIyMTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjUzNyIgeT0iMjEzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTU3IiB5PSIyNDciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU0NyIgeT0iMjk4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI1NDciIHk9IjMxNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNTU3IiB5PSIzMTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjUzNyIgeT0iMzMyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTQ3IiB5PSIzMzIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU2OCIgeT0iMTAiIHdpZHRoPSI1MSIgaGVpZ2h0PSIzNTAiIGZpbGw9IiMxNTEwMTciIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNTg1IiB5PSI0MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNTc1IiB5PSI1NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjU5NSIgeT0iNTciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjYxNSIgeT0iNzQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU3NSIgeT0iMTA4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTg1IiB5PSIxMDgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI1NzUiIHk9IjEyNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNTg1IiB5PSIxNDIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU3NSIgeT0iMTc2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2MDUiIHk9IjE3NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNTg1IiB5PSIxOTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU5NSIgeT0iMTkzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjA1IiB5PSIyMTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI2MTUiIHk9IjIxMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNTc1IiB5PSIyMjciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjU5NSIgeT0iMjI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI1NzUiIHk9IjI0NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjA1IiB5PSIyNDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjYwNSIgeT0iMjYxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTc1IiB5PSIyNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjYwNSIgeT0iMjc4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2MTUiIHk9IjI3OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNjA1IiB5PSIyOTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjU5NSIgeT0iMzI5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI1NzUiIHk9IjM0NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHBhdGggZD0iTTU3MCAyM2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNTcwIDEwM2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNTcwIDE4M2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNTcwIDI2M2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI2MTYiIHk9IjEzMiIgd2lkdGg9IjQyIiBoZWlnaHQ9IjIyOCIgZmlsbD0iIzBmMTExNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSI2MjMiIHk9IjE0NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNjIzIiB5PSIxNjIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjYzMyIgeT0iMTYyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI2NDMiIHk9IjE3OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjQzIiB5PSIxOTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI2MzMiIHk9IjIxMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNjMzIiB5PSIyMzAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjYyMyIgeT0iMjQ3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2MzMiIHk9IjI0NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjQzIiB5PSIyNDciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjY0MyIgeT0iMjgxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI2NDMiIHk9IjI5OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjY1MyIgeT0iMjk4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjIzIiB5PSIzMTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjY1MyIgeT0iMzE1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI2NjQiIHk9IjY1IiB3aWR0aD0iNTQiIGhlaWdodD0iMjk1IiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjY3MSIgeT0iNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjY5MSIgeT0iNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjcxMSIgeT0iOTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjY3MSIgeT0iMTEyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzExIiB5PSIxMTIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI2NzEiIHk9IjEyOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNjgxIiB5PSIxMjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjcxMSIgeT0iMTI5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjkxIiB5PSIxNDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjY3MSIgeT0iMTYzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3MTEiIHk9IjE2MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNjgxIiB5PSIxODAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjcwMSIgeT0iMTgwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjgxIiB5PSIxOTciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MDEiIHk9IjE5NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjgxIiB5PSIyMzEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjcwMSIgeT0iMjQ4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2NzEiIHk9IjI2NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjgxIiB5PSIyNjUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjY5MSIgeT0iMjY1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzAxIiB5PSIyNjUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjY4MSIgeT0iMjgyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI2OTEiIHk9IjI4MiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjkxIiB5PSIyOTkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MTEiIHk9IjI5OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjcxMSIgeT0iMzMzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNNjY2IDc4aDUwIiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik02NjYgMTU4aDUwIiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik02NjYgMjM4aDUwIiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjcxMiIgeT0iMTg5IiB3aWR0aD0iNTMiIGhlaWdodD0iMTcxIiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjczOSIgeT0iMjE5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3NDkiIHk9IjIxOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9Ijc0OSIgeT0iMjM2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzE5IiB5PSIyNTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MjkiIHk9IjI1MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzM5IiB5PSIyNzAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjcyOSIgeT0iMjg3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzI5IiB5PSIzMDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MzkiIHk9IjMwNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzU5IiB5PSIzMDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9Ijc0OSIgeT0iMzIxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cGF0aCBkPSJNNzE0IDIwMmg0OSIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNzE0IDI4Mmg0OSIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI3NjAiIHk9IjgwIiB3aWR0aD0iNDciIGhlaWdodD0iMjgwIiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9Ijc5NyIgeT0iMTI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzg3IiB5PSIxNDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijc3NyIgeT0iMTYxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3ODciIHk9IjE2MSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzg3IiB5PSIxNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3NzciIHk9IjE5NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNzg3IiB5PSIxOTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3NzciIHk9IjIxMiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNzg3IiB5PSIyMjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3NjciIHk9IjI0NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzc3IiB5PSIyNDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijc4NyIgeT0iMjgwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3ODciIHk9IjI5NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNzY3IiB5PSIzMTQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3OTciIHk9IjMxNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzk3IiB5PSIzMzEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxwYXRoIGQ9Ik03NjIgOTNoNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTc2MiAxNzNoNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iODA4IiB5PSIxNTgiIHdpZHRoPSI1NCIgaGVpZ2h0PSIyMDIiIGZpbGw9IiMwYTBjMTAiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iODE1IiB5PSIxNzEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjgyNSIgeT0iMTg4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI4NDUiIHk9IjE4OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODQ1IiB5PSIyMDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9Ijg1NSIgeT0iMjA1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iODE1IiB5PSIyMzkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjgzNSIgeT0iMjM5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iODQ1IiB5PSIyMzkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI4MTUiIHk9IjI1NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODI1IiB5PSIyNTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI4MjUiIHk9IjI3MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODU1IiB5PSIyNzMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjgxNSIgeT0iMjkwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI4MjUiIHk9IjI5MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODQ1IiB5PSIyOTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI4MjUiIHk9IjMwNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODQ1IiB5PSIzMjQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijg1NSIgeT0iMzI0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iODE1IiB5PSIzNDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9Ijg1NSIgeT0iMzQxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNODEwIDE3MWg1MCIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNODEwIDMzMWg1MCIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI4NTYiIHk9IjIwNSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjE1NSIgZmlsbD0iIzBhMGMxMCIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSI4ODMiIHk9IjIzNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iODczIiB5PSIzMDMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijg5MyIgeT0iMzAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI4NjMiIHk9IjMyMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iOTA0IiB5PSI5MCIgd2lkdGg9IjU1IiBoZWlnaHQ9IjI3MCIgZmlsbD0iIzBhMGEwZiIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSI5MzEiIHk9IjEwMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9Ijk0MSIgeT0iMTAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5MTEiIHk9IjEyMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTExIiB5PSIxMzciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI5MjEiIHk9IjEzNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9Ijk0MSIgeT0iMTM3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iOTUxIiB5PSIxMzciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9Ijk0MSIgeT0iMTcxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5MTEiIHk9IjE4OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTQxIiB5PSIyMDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI5MjEiIHk9IjIzOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iOTMxIiB5PSIyMzkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijk1MSIgeT0iMjM5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5MTEiIHk9IjI1NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTMxIiB5PSIyNTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI5NDEiIHk9IjI3MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iOTIxIiB5PSIyOTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjkxMSIgeT0iMzI0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI5NDEiIHk9IjMyNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iOTUxIiB5PSIzMjQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjkxMSIgeT0iMzQxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHBhdGggZD0iTTkwNiAxMDNoNTEiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTkwNiAyNjNoNTEiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+CjxwYXRoIGQ9Ik0wIDI5N2g5NjAgTTAgMzI1aDk2MCIgc3Ryb2tlPSIjYzUzNzQ5IiBzdHJva2Utb3BhY2l0eT0iLjM1Ii8+PHJlY3QgeT0iMjUwIiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjExMCIgZmlsbD0idXJsKCNmb2cpIi8+CjxnIHN0cm9rZT0iI2RlZDJjNSIgc3Ryb2tlLW9wYWNpdHk9Ii4xNiIgZmlsbD0ibm9uZSI+PHBhdGggZD0iTTIzIDIxaDU0IE0yMyAyMXYyOCBNOTM2IDIxaC00NiBNOTM2IDIxdjI4IE0yMCAzNDJoMzYgTTIwIDM0MnYtMjYgTTk0MiAzNDJoLTM2IE05NDIgMzQydi0yNiIvPjwvZz4KPC9zdmc+\") center 45%/cover no-repeat;box-shadow:inset 0 -35px 35px rgba(10,6,10,.80)}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero::after{content:\"\";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(8,8,12,.08),rgba(11,7,12,.15) 60%,rgba(9,7,12,.6));border-bottom:2px solid #a84453}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-top,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-bottom{position:relative;z-index:1}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-top{display:flex;justify-content:space-between;gap:4px;color:#c5a0a3;font:700 8px Consolas,monospace;letter-spacing:.075em}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy{margin-top:auto;padding:0 0 11px}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy small{color:#daa7ae;letter-spacing:.10em;font:700 8px Consolas,monospace}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy h2{font:900 22px/1.00 \"Bahnschrift\",\"Arial Narrow\",\"Microsoft YaHei\",sans-serif;margin:5px 0;color:#f6e9e7;letter-spacing:.07em;text-shadow:0 2px 4px #070407}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy h2 em{font-style:normal;color:#f3dde0}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy p{color:#e4bec2;font-size:10px;margin:5px 0 0;letter-spacing:.04em}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-bottom{display:flex;justify-content:space-between;gap:6px;margin:0 -12px;padding:7px 11px;border-top:1px solid #69313a;background:rgba(10,8,11,.83);font:700 8px Consolas,monospace;letter-spacing:.035em;color:#c9a5a8}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-hero-bottom span:last-child{color:#92bfb3}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-head{margin:12px 0 4px;padding:8px 0 6px;border-top:0;border-bottom:1px solid #95424d;color:#efdfe0!important;letter-spacing:.06em;font-size:12px!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-head>span:before{content:\"// \";color:#bc4f60}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-head small{font:700 9px Consolas,monospace;color:#c08d95!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-desc{display:none}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-jump{display:grid!important;grid-template-columns:1fr!important;gap:6px!important;overflow:visible!important;padding:5px 0 13px!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-jump .ncw-index-card{display:flex!important;flex-direction:column;align-items:stretch;justify-content:center;gap:2px;position:relative;min-height:73px!important;padding:9px 24px 9px 72px!important;border:1px solid #56303a!important;border-left:2px solid #ad4553!important;border-radius:0!important;box-shadow:none!important;color:#eae0df!important;background:linear-gradient(104deg,#24161b 0%,#171216 44%,#101014 100%)!important;transform:none!important;overflow:hidden}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-jump .ncw-index-card:hover,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-jump .ncw-index-card:focus-visible{border-color:#be6975!important;background:linear-gradient(110deg,#3b2029,#1b1318 58%,#131217)!important;outline:1px solid #af5f6b}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-thumb{display:grid!important;place-items:center;position:absolute;left:9px;top:8px;bottom:8px;width:49px;color:#a98086;font:900 18px Consolas,monospace;letter-spacing:-.03em;border:1px solid #703641;background:radial-gradient(circle at 75% 15%,#52262f,#16171b 63%),repeating-linear-gradient(90deg,transparent 0 7px,#4b252d 8px 9px);text-shadow:0 1px 7px #25070f}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-thumb:after{content:\"\";position:absolute;left:4px;right:4px;bottom:4px;height:1px;background:#824550}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-meta{color:#ad7881!important;font:700 8px Consolas,monospace;letter-spacing:.05em}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-open{position:absolute;right:10px;top:calc(50% - 11px);color:#c77c88!important;font-size:16px}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-title{font-size:13px!important;line-height:1.2!important;margin:2px 0 1px!important;color:#f3e7e5!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-summary{font-size:9px!important;line-height:1.34!important;min-height:0!important;color:#ac9196!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-index-foot{color:#8e6e75;border-color:#593640}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-footer{color:#8b7074}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-readerbar{margin:0 0 8px!important;min-height:35px!important;padding:4px 0 6px!important;border-bottom:1px solid #69343c!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-readerbar .ncw-back{min-height:28px!important;padding:5px 8px!important;background:#24171d!important;border:1px solid #813e49!important;color:#e9cdce!important;font-size:10px!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader-counter{color:#d4a3a8!important;font:700 9px Consolas,monospace}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-hero{display:flex;flex-direction:column;min-height:153px;padding:10px 11px 0;position:relative;border:1px solid #713440;background:linear-gradient(90deg,rgba(9,9,13,.90),rgba(16,6,13,.21) 100%),url(\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgMzYwIiBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJ4TWlkWU1pZCBzbGljZSI+CjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0ic2t5IiB4Mj0iMCIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiMxNzFlMjciLz48c3RvcCBvZmZzZXQ9Ii41MiIgc3RvcC1jb2xvcj0iIzIwMjMyYiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzMxMGMxNyIvPjwvbGluZWFyR3JhZGllbnQ+PHJhZGlhbEdyYWRpZW50IGlkPSJnbG93Ij48c3RvcCBzdG9wLWNvbG9yPSIjYzM0NTYwIiBzdG9wLW9wYWNpdHk9Ii40NiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2JjMGUyYyIgc3RvcC1vcGFjaXR5PSIwIi8+PC9yYWRpYWxHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImZvZyIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjMjEwODExIiBzdG9wLW9wYWNpdHk9IjAiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM5ZDFkMzAiIHN0b3Atb3BhY2l0eT0iLjQiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz4KPHJlY3Qgd2lkdGg9Ijk2MCIgaGVpZ2h0PSIzNjAiIGZpbGw9InVybCgjc2t5KSIvPjxjaXJjbGUgY3g9IjYwMCIgY3k9IjI0MCIgcj0iMzUwIiBmaWxsPSJ1cmwoI2dsb3cpIi8+CjxwYXRoIGQ9Ik0wIDE4MCBRMTYwIDEyMCAyOTAgMTgwIFQ1OTAgMTcyIFQ5NjAgMTU1IiBmaWxsPSJub25lIiBzdHJva2U9IiNkMmE2YWIiIHN0cm9rZS1vcGFjaXR5PSIuMDgiIHN0cm9rZS13aWR0aD0iMjIiLz4KPHJlY3QgeD0iLTgiIHk9IjIzMCIgd2lkdGg9IjQ3IiBoZWlnaHQ9IjEzMCIgZmlsbD0iIzBmMTExNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIyOSIgeT0iMjk0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5IiB5PSIzMjgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjE5IiB5PSIzNDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjI5IiB5PSIzNDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQwIiB5PSIxNjAiIHdpZHRoPSI0OCIgaGVpZ2h0PSIyMDAiIGZpbGw9IiMwZjExMTUiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNTciIHk9IjE3MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjciIHk9IjE5MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDciIHk9IjIyNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNjciIHk9IjIyNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNTciIHk9IjI0MSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjY3IiB5PSIyNDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijc3IiB5PSIyNDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0NyIgeT0iMjc1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI1NyIgeT0iMjc1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0NyIgeT0iMjkyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI1NyIgeT0iMzA5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI2NyIgeT0iMzI2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI3NyIgeT0iMzI2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNNDIgMTczaDQ0IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik00MiAyNTNoNDQiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTQyIDMzM2g0NCIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI4OCIgeT0iMTkzIiB3aWR0aD0iNTAiIGhlaWdodD0iMTY3IiBmaWxsPSIjMGYxMTE1IiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjEwNSIgeT0iMjA2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxMTUiIHk9IjI0MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjEyNSIgeT0iMjQwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxMDUiIHk9IjI1NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjEwNSIgeT0iMjkxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIxMDUiIHk9IjMwOCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTUiIHk9IjMyNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMTA1IiB5PSIzMjUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIxMzYiIHk9IjEyMCIgd2lkdGg9IjQyIiBoZWlnaHQ9IjI0MCIgZmlsbD0iIzBhMGEwZiIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIxNDMiIHk9IjEzMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTUzIiB5PSIxMzMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjE3MyIgeT0iMTMzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxNDMiIHk9IjE1MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTUzIiB5PSIxNTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIxNzMiIHk9IjE2NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMTYzIiB5PSIxODQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIxNTMiIHk9IjIwMSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTUzIiB5PSIyMTgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjE2MyIgeT0iMjE4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIxNzMiIHk9IjIzNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTczIiB5PSIyNTIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjE1MyIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIxNjMiIHk9IjI2OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjE1MyIgeT0iMjg2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMTQzIiB5PSIzMDMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjE1MyIgeT0iMzAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIxNjMiIHk9IjMwMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMTYzIiB5PSIzMjAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjE3MyIgeT0iMzIwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIxNzMiIHk9IjMzNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC44NSIvPjxwYXRoIGQ9Ik0xMzggMTMzaDM4IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik0xMzggMjEzaDM4IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjE4NCIgeT0iMjE1IiB3aWR0aD0iNDMiIGhlaWdodD0iMTQ1IiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjIwMSIgeT0iMjQ1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIyMjEiIHk9IjI0NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjIyMSIgeT0iMjc5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMTkxIiB5PSIyOTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjIxMSIgeT0iMzEzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIyMzIiIHk9IjY2IiB3aWR0aD0iMzgiIGhlaWdodD0iMjk0IiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjI0OSIgeT0iMTgxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIyMzkiIHk9IjE5OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMjQ5IiB5PSIyMTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjI0OSIgeT0iMjgzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIyMzkiIHk9IjMxNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMjU5IiB5PSIzMTciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxwYXRoIGQ9Ik0yMzQgNzloMzQiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTIzNCAyMzloMzQiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iMjgwIiB5PSIxNzEiIHdpZHRoPSI1NiIgaGVpZ2h0PSIxODkiIGZpbGw9IiMwYTBjMTAiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iMzE3IiB5PSIxODQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzMjciIHk9IjE4NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzA3IiB5PSIyMDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjMxNyIgeT0iMjAxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMjg3IiB5PSIyMTgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjI5NyIgeT0iMjE4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMzA3IiB5PSIyMTgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjMyNyIgeT0iMjM1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzMTciIHk9IjI1MiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMjg3IiB5PSIyNjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjI5NyIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIzMDciIHk9IjI2OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzE3IiB5PSIyNjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjMyNyIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIzMTciIHk9IjI4NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjMxNyIgeT0iMzAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzMTciIHk9IjMyMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjMxNyIgeT0iMzM3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNMjgyIDE4NGg1MiIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNMjgyIDM0NGg1MiIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSIzMjgiIHk9IjE0NiIgd2lkdGg9IjQ3IiBoZWlnaHQ9IjIxNCIgZmlsbD0iIzEwMTAxNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIzMzUiIHk9IjE1OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMzU1IiB5PSIxNzYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjM2NSIgeT0iMTkzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIzNDUiIHk9IjIxMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzY1IiB5PSIyMTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjM1NSIgeT0iMjI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMzY1IiB5PSIyMjciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzNjUiIHk9IjI0NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzM1IiB5PSIyNjEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjM2NSIgeT0iMjc4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzMzUiIHk9IjMxMiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzQ1IiB5PSIzMjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzNjUiIHk9IjMyOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iMzM1IiB5PSIzNDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSIzNTUiIHk9IjM0NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHBhdGggZD0iTTMzMCAyMzloNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTMzMCAzMTloNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iMzc2IiB5PSIzOCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjMyMiIgZmlsbD0iIzBmMTExNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSIzODMiIHk9IjUxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDEzIiB5PSI2OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjM5MyIgeT0iODUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0MDMiIHk9Ijg1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI0MTMiIHk9IjEwMiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzgzIiB5PSIxMTkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjM5MyIgeT0iMTE5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSIzOTMiIHk9IjE1MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDEzIiB5PSIxNTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0MTMiIHk9IjIwNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iMzgzIiB5PSIyMzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjM5MyIgeT0iMjM4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDAzIiB5PSIyMzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjQxMyIgeT0iMjM4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSIzODMiIHk9IjI1NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzkzIiB5PSIyNTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQwMyIgeT0iMjU1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iMzkzIiB5PSIyNzIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI0MTMiIHk9IjI3MiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iMzgzIiB5PSIyODkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQwMyIgeT0iMjg5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDEzIiB5PSIyODkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjM4MyIgeT0iMzA2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSIzOTMiIHk9IjMwNiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDAzIiB5PSIzMDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQxMyIgeT0iMzQwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cGF0aCBkPSJNMzc4IDUxaDQ0IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjQyNCIgeT0iMTc4IiB3aWR0aD0iNDgiIGhlaWdodD0iMTgyIiBmaWxsPSIjMGYxMTE1IiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjQzMSIgeT0iMTkxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI0NjEiIHk9IjIwOCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDUxIiB5PSIyNzYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ2MSIgeT0iMjc2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0NDEiIHk9IjMxMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDYxIiB5PSIzMTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQ0MSIgeT0iMzI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI0MzEiIHk9IjM0NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDQxIiB5PSIzNDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxwYXRoIGQ9Ik00MjYgMjcxaDQ0IiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjQ3MiIgeT0iODYiIHdpZHRoPSIzNyIgaGVpZ2h0PSIyNzQiIGZpbGw9IiMwYTBhMGYiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNDc5IiB5PSIxMTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjQ4OSIgeT0iMTE2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNDk5IiB5PSIxMTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ3OSIgeT0iMTMzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI0ODkiIHk9IjE2NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDc5IiB5PSIxODQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjQ4OSIgeT0iMTg0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI0NzkiIHk9IjIwMSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDg5IiB5PSIyMDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ5OSIgeT0iMjE4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0NzkiIHk9IjIzNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNDk5IiB5PSIyMzUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ5OSIgeT0iMjY5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0OTkiIHk9IjI4NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNDg5IiB5PSIzMDMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjQ5OSIgeT0iMzIwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI0ODkiIHk9IjMzNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNDk5IiB5PSIzMzciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxwYXRoIGQ9Ik00NzQgOTloMzMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTQ3NCAyNTloMzMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iNTIwIiB5PSIyMDAiIHdpZHRoPSI0MiIgaGVpZ2h0PSIxNjAiIGZpbGw9IiMxNTEwMTciIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNTI3IiB5PSIyMTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjUzNyIgeT0iMjEzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTU3IiB5PSIyNDciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU0NyIgeT0iMjk4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI1NDciIHk9IjMxNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNTU3IiB5PSIzMTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjUzNyIgeT0iMzMyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTQ3IiB5PSIzMzIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU2OCIgeT0iMTAiIHdpZHRoPSI1MSIgaGVpZ2h0PSIzNTAiIGZpbGw9IiMxNTEwMTciIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iNTg1IiB5PSI0MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNTc1IiB5PSI1NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjU5NSIgeT0iNTciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjYxNSIgeT0iNzQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU3NSIgeT0iMTA4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTg1IiB5PSIxMDgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI1NzUiIHk9IjEyNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNTg1IiB5PSIxNDIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU3NSIgeT0iMTc2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2MDUiIHk9IjE3NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNTg1IiB5PSIxOTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjU5NSIgeT0iMTkzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjA1IiB5PSIyMTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI2MTUiIHk9IjIxMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNTc1IiB5PSIyMjciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjU5NSIgeT0iMjI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI1NzUiIHk9IjI0NCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjA1IiB5PSIyNDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjYwNSIgeT0iMjYxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNTc1IiB5PSIyNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjYwNSIgeT0iMjc4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2MTUiIHk9IjI3OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNjA1IiB5PSIyOTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjU5NSIgeT0iMzI5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI1NzUiIHk9IjM0NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHBhdGggZD0iTTU3MCAyM2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNTcwIDEwM2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNTcwIDE4M2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNTcwIDI2M2g0NyIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI2MTYiIHk9IjEzMiIgd2lkdGg9IjQyIiBoZWlnaHQ9IjIyOCIgZmlsbD0iIzBmMTExNSIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSI2MjMiIHk9IjE0NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNjIzIiB5PSIxNjIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjYzMyIgeT0iMTYyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI2NDMiIHk9IjE3OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjQzIiB5PSIxOTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI2MzMiIHk9IjIxMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNjMzIiB5PSIyMzAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjYyMyIgeT0iMjQ3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2MzMiIHk9IjI0NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjQzIiB5PSIyNDciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjY0MyIgeT0iMjgxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI2NDMiIHk9IjI5OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjY1MyIgeT0iMjk4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjIzIiB5PSIzMTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjY1MyIgeT0iMzE1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI2NjQiIHk9IjY1IiB3aWR0aD0iNTQiIGhlaWdodD0iMjk1IiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjY3MSIgeT0iNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjY5MSIgeT0iNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjcxMSIgeT0iOTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjY3MSIgeT0iMTEyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzExIiB5PSIxMTIiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI2NzEiIHk9IjEyOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNjgxIiB5PSIxMjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjcxMSIgeT0iMTI5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjkxIiB5PSIxNDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjY3MSIgeT0iMTYzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3MTEiIHk9IjE2MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNjgxIiB5PSIxODAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjcwMSIgeT0iMTgwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNjgxIiB5PSIxOTciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MDEiIHk9IjE5NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjgxIiB5PSIyMzEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjcwMSIgeT0iMjQ4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI2NzEiIHk9IjI2NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjgxIiB5PSIyNjUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjY5MSIgeT0iMjY1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzAxIiB5PSIyNjUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjY4MSIgeT0iMjgyIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI2OTEiIHk9IjI4MiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNjkxIiB5PSIyOTkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MTEiIHk9IjI5OSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9IjcxMSIgeT0iMzMzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNNjY2IDc4aDUwIiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik02NjYgMTU4aDUwIiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxwYXRoIGQ9Ik02NjYgMjM4aDUwIiBzdHJva2U9IiNhYjI1MzciIG9wYWNpdHk9Ii4yMCIvPjxyZWN0IHg9IjcxMiIgeT0iMTg5IiB3aWR0aD0iNTMiIGhlaWdodD0iMTcxIiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9IjczOSIgeT0iMjE5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3NDkiIHk9IjIxOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9Ijc0OSIgeT0iMjM2IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzE5IiB5PSIyNTMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MjkiIHk9IjI1MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzM5IiB5PSIyNzAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjcyOSIgeT0iMjg3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzI5IiB5PSIzMDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3MzkiIHk9IjMwNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzU5IiB5PSIzMDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9Ijc0OSIgeT0iMzIxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjciLz48cGF0aCBkPSJNNzE0IDIwMmg0OSIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNNzE0IDI4Mmg0OSIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI3NjAiIHk9IjgwIiB3aWR0aD0iNDciIGhlaWdodD0iMjgwIiBmaWxsPSIjMGEwYzEwIiBzdHJva2U9IiM2ODIxMmMiIHN0cm9rZS13aWR0aD0iMC42NSIvPjxyZWN0IHg9Ijc5NyIgeT0iMTI3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iNzg3IiB5PSIxNDQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijc3NyIgeT0iMTYxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjZDY1YTY3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3ODciIHk9IjE2MSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzg3IiB5PSIxNzgiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3NzciIHk9IjE5NSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNzg3IiB5PSIxOTUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3NzciIHk9IjIxMiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iNzg3IiB5PSIyMjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3NjciIHk9IjI0NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzc3IiB5PSIyNDYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijc4NyIgeT0iMjgwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI3ODciIHk9IjI5NyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iNzY3IiB5PSIzMTQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI3OTciIHk9IjMxNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iNzk3IiB5PSIzMzEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxwYXRoIGQ9Ik03NjIgOTNoNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTc2MiAxNzNoNDMiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHJlY3QgeD0iODA4IiB5PSIxNTgiIHdpZHRoPSI1NCIgaGVpZ2h0PSIyMDIiIGZpbGw9IiMwYTBjMTAiIHN0cm9rZT0iIzY4MjEyYyIgc3Ryb2tlLXdpZHRoPSIwLjY1Ii8+PHJlY3QgeD0iODE1IiB5PSIxNzEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjgyNSIgeT0iMTg4IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI4NDUiIHk9IjE4OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODQ1IiB5PSIyMDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9Ijg1NSIgeT0iMjA1IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iODE1IiB5PSIyMzkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9IjgzNSIgeT0iMjM5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iODQ1IiB5PSIyMzkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI4MTUiIHk9IjI1NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODI1IiB5PSIyNTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI4MjUiIHk9IjI3MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODU1IiB5PSIyNzMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjgxNSIgeT0iMjkwIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cmVjdCB4PSI4MjUiIHk9IjI5MCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2Q2NWE2NyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODQ1IiB5PSIyOTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI4MjUiIHk9IjMwNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iODQ1IiB5PSIzMjQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijg1NSIgeT0iMzI0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iODE1IiB5PSIzNDEiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9Ijg1NSIgeT0iMzQxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjMiLz48cGF0aCBkPSJNODEwIDE3MWg1MCIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cGF0aCBkPSJNODEwIDMzMWg1MCIgc3Ryb2tlPSIjYWIyNTM3IiBvcGFjaXR5PSIuMjAiLz48cmVjdCB4PSI4NTYiIHk9IjIwNSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjE1NSIgZmlsbD0iIzBhMGMxMCIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSI4ODMiIHk9IjIzNSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iODczIiB5PSIzMDMiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijg5MyIgeT0iMzAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI4NjMiIHk9IjMyMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iOTA0IiB5PSI5MCIgd2lkdGg9IjU1IiBoZWlnaHQ9IjI3MCIgZmlsbD0iIzBhMGEwZiIgc3Ryb2tlPSIjNjgyMTJjIiBzdHJva2Utd2lkdGg9IjAuNjUiLz48cmVjdCB4PSI5MzEiIHk9IjEwMyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9Ijk0MSIgeT0iMTAzIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5MTEiIHk9IjEyMCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTExIiB5PSIxMzciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI5MjEiIHk9IjEzNyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC44NSIvPjxyZWN0IHg9Ijk0MSIgeT0iMTM3IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHJlY3QgeD0iOTUxIiB5PSIxMzciIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuNyIvPjxyZWN0IHg9Ijk0MSIgeT0iMTcxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5MTEiIHk9IjE4OCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTQxIiB5PSIyMDUiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiMzODIwMjciIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI5MjEiIHk9IjIzOSIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC43Ii8+PHJlY3QgeD0iOTMxIiB5PSIyMzkiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9Ijk1MSIgeT0iMjM5IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjYTkzNDQyIiBvcGFjaXR5PSIwLjciLz48cmVjdCB4PSI5MTEiIHk9IjI1NiIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzM4MjAyNyIgb3BhY2l0eT0iMC4zIi8+PHJlY3QgeD0iOTMxIiB5PSIyNTYiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiM5NTI1MzUiIG9wYWNpdHk9IjAuODUiLz48cmVjdCB4PSI5NDEiIHk9IjI3MyIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iIzk1MjUzNSIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iOTIxIiB5PSIyOTAiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNkNjVhNjciIG9wYWNpdHk9IjAuMyIvPjxyZWN0IHg9IjkxMSIgeT0iMzI0IiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjMzgyMDI3IiBvcGFjaXR5PSIwLjUiLz48cmVjdCB4PSI5NDEiIHk9IjMyNCIgd2lkdGg9IjMiIGhlaWdodD0iNiIgZmlsbD0iI2E5MzQ0MiIgb3BhY2l0eT0iMC41Ii8+PHJlY3QgeD0iOTUxIiB5PSIzMjQiIHdpZHRoPSIzIiBoZWlnaHQ9IjYiIGZpbGw9IiNhOTM0NDIiIG9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjkxMSIgeT0iMzQxIiB3aWR0aD0iMyIgaGVpZ2h0PSI2IiBmaWxsPSIjOTUyNTM1IiBvcGFjaXR5PSIwLjg1Ii8+PHBhdGggZD0iTTkwNiAxMDNoNTEiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+PHBhdGggZD0iTTkwNiAyNjNoNTEiIHN0cm9rZT0iI2FiMjUzNyIgb3BhY2l0eT0iLjIwIi8+CjxwYXRoIGQ9Ik0wIDI5N2g5NjAgTTAgMzI1aDk2MCIgc3Ryb2tlPSIjYzUzNzQ5IiBzdHJva2Utb3BhY2l0eT0iLjM1Ii8+PHJlY3QgeT0iMjUwIiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjExMCIgZmlsbD0idXJsKCNmb2cpIi8+CjxnIHN0cm9rZT0iI2RlZDJjNSIgc3Ryb2tlLW9wYWNpdHk9Ii4xNiIgZmlsbD0ibm9uZSI+PHBhdGggZD0iTTIzIDIxaDU0IE0yMyAyMXYyOCBNOTM2IDIxaC00NiBNOTM2IDIxdjI4IE0yMCAzNDJoMzYgTTIwIDM0MnYtMjYgTTk0MiAzNDJoLTM2IE05NDIgMzQydi0yNiIvPjwvZz4KPC9zdmc+\") center 41%/cover no-repeat!important;overflow:hidden}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-top{display:flex;justify-content:space-between;gap:4px;color:#cba7a9;font:700 8px Consolas,monospace;letter-spacing:.06em}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-head{margin:auto 0;padding:7px 0 12px}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-head small{font:800 9px Consolas,monospace;letter-spacing:.16em;color:#efa7b0}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-head h2{font-size:23px;line-height:1.18;margin:3px 0;color:#fff0ef;letter-spacing:.065em;text-shadow:0 2px 6px #16060e}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-head p{margin:3px 0 0;color:#d7b4b9;font-size:10px}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-signal{display:flex;justify-content:space-between;gap:5px;margin:0 -11px;padding:7px 10px;background:#130d12d9;border-top:1px solid #653440;font:700 8px Consolas,monospace;color:#c1a6a5}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-signal span:last-child{color:#91bbae}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-kicker{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:12px 0 9px;padding-bottom:8px;border-bottom:1px solid #6f3641;color:#f2dedf;font-weight:800;font-size:12px}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-reader-kicker small{font:700 8px Consolas,monospace;color:#9d7d84}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-section{background:transparent!important;border:0!important;padding:0 1px 8px!important;margin:0!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-heading{display:none!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-subchapter,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-agency-heading,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-price-subhead,#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-tier-heading{margin:12px 0 7px!important;padding:8px 7px!important;background:linear-gradient(90deg,#2c1820,transparent)!important;border-left:3px solid #b95968!important;border-bottom:1px solid #62333c!important;color:#f0e0df!important;font:800 12px/1.55 \"Microsoft YaHei\",sans-serif!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-item{padding:8px 8px 8px 14px!important;margin:0 0 6px;background:linear-gradient(115deg,#20161b,#101116);border:1px solid #3d2832;border-left:2px solid #8c4553;color:#d7c6c7;font-size:11.5px!important;line-height:1.75!important;box-shadow:none!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-item:before{content:\"›\"!important;top:6px!important;color:#da7582!important;font-size:14px!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-item strong{color:#f0dbdd;font-weight:900}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-item.ncw-nested{margin-left:9px!important;background:rgba(31,20,27,.55)!important;border-left-color:#5c3947!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader .ncw-paragraph{padding:7px 9px;margin:4px 0 8px;color:#d2c4c5;font-size:11.5px;line-height:1.8;background:#171218;border-left:2px solid #653b45}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader-actions{display:flex;gap:8px;margin-top:12px!important;flex-wrap:wrap}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader-actions>.ncw-back-bottom{display:none!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-pager{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;width:100%}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-pager button{min-width:0;min-height:35px;border:1px solid #753b47;background:#21161c;color:#efdadd;font:700 10px \"Microsoft YaHei\",sans-serif;padding:5px 3px;cursor:pointer;touch-action:manipulation}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-pager button:hover{border-color:#dd8490;background:#3b212d}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-corp-pager button:disabled{opacity:.35;cursor:default}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-reader-actions>.ncw-return-male{order:-1;width:100%;min-height:33px;padding:7px 9px;font-size:10px;background:#241c21;color:#f0c6cb;border-color:#86515b}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-focus-node{outline-color:#d47d88!important;background:#3b222a!important}\n#nc-panel[data-phone-mode=\"arasaka\"] .ncw-directory .ncw-index-head{margin-top:12px}\n#nc-panel.nc-compact[data-phone-mode=\"arasaka\"] .ncw-corp-hero{min-height:151px}\n#nc-panel.nc-compact[data-phone-mode=\"arasaka\"] .ncw-corp-hero-copy h2{font-size:20px}\n#nc-panel.nc-compact[data-phone-mode=\"arasaka\"] .ncw-jump .ncw-index-card{min-height:70px!important}";
+  function ncCorporateWorldArchiveCss(name){
+    return name==='red'?NC_CORP_WORLD_ARCHIVE_STYLE:ncCorporateRecolorCss(NC_CORP_WORLD_ARCHIVE_STYLE,name);
+  }
   function ncThemeCss(theme){
     // JOBS tier-encoded warning colors intentionally stay independent of terminal skin.
     const exact={pink:['#ff528d','#71304e'],blue:['#5598ff','#273f73'],green:['#4ab87a','#25573e'],yellow:['#e5b54c','#665022'],purple:['#a17af4','#47366f']};
     const tokens=exact[theme];
     const override=tokens?':host{--red:'+tokens[0]+';--red-dark:'+tokens[1]+';}':'';
-    return ncThemeTintCss(STYLE,theme)+NC_AFFINITY_STYLE+JOBS_STYLE+ncThemeTintCss(NETWORK_STYLE,theme)+ncThemeTintCss(NOTIFICATION_STYLE,theme)+override+SYSTEM_STYLE+NC_API_STYLE+ncCommsThemeCss(theme)+NC_ARASAKA_CORP_STYLE+NC_CORP_D4_STYLE+NC_CORP_COMMS_STYLE+NC_CORP_DOSSIER_STYLE+NC_MERC_DOSSIER_STYLE+NC_CORP_HIERARCHY_STYLE+NC_CORP_IDENTITY_INDEX_STYLE+NC_WORK_STYLE+NC_CORP_SETTINGS_STYLE+NC_GENERAL_PHONE_STYLE+NC_ARASAKA_LAUNCHER_STYLE+ncAtlasPortalCss(theme)+ncCorporateThemeCss(activeCorpTheme);
+    return ncThemeTintCss(STYLE,theme)+NC_AFFINITY_STYLE+JOBS_STYLE+ncThemeTintCss(NETWORK_STYLE,theme)+ncThemeTintCss(NOTIFICATION_STYLE,theme)+override+SYSTEM_STYLE+NC_API_STYLE+ncCommsThemeCss(theme)+NC_ARASAKA_CORP_STYLE+NC_CORP_D4_STYLE+NC_CORP_COMMS_STYLE+NC_CORP_DOSSIER_STYLE+NC_MERC_DOSSIER_STYLE+NC_CORP_HIERARCHY_STYLE+NC_CORP_IDENTITY_INDEX_STYLE+NC_WORK_STYLE+NC_CORP_SETTINGS_STYLE+NC_GENERAL_PHONE_STYLE+NC_ARASAKA_LAUNCHER_STYLE+ncAtlasPortalCss(theme)+ncCorporateWorldArchiveCss(activeCorpTheme)+ncCorporateThemeCss(activeCorpTheme);
   }
 
   function run(){
     if(disposed)return;
+    ncRuntimeOwner=ncRuntimeOwnerKey(storyContext());ncRuntimeOwnerArmed=true;
     if(host[KEY]&&typeof host[KEY].dispose==='function'){
       try{host[KEY].dispose();}catch(e){console.warn('[NC-NET] 清理旧版本失败',e);}
     }

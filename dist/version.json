@@ -1,13 +1,15 @@
 {
   "schema": 1,
-  "version": "1.0.64",
-  "date": "2026-12-05",
-  "sha256": "2576e5f51e89dc10b04a91d8fa1937ad9f093754aba9f58b48c876d690ad7fab",
-  "bytes": 1529910,
+  "version": "1.0.65",
+  "date": "2026-12-06",
+  "sha256": "439453f96933b3bec915fef12e1099693f0679f122cefc3b1b5a8def7661b299",
+  "bytes": 1647523,
   "url": "https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/dist/neural-terminal.js",
   "changelog": [
-    "兼容普通 HTTP 环境：原生 SHA-256 不可用时使用纯 JavaScript 校验。",
-    "兼容缺少 randomUUID 的浏览器，保留原有缓存、离线保护与更新流程。"
-  ],
-  "releaseStatus": "release-candidate-not-published"
+    "委托及荒坂工作档案仅保存未结束的任务，保留结算与绩效结果。",
+    "每个通讯账号及群聊保留最近200条消息，优先保留待处理消息；旧存档自动精简。",
+    "精简已读凭据和固定联系人静态资料，增加角色实例读写范围保护。",
+    "好感度派生数据改为运行时计算，避免重复储存。",
+    "修复荒坂夜之城档案主题跟随错误，并显示星期。"
+  ]
 }
