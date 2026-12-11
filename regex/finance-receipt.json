@@ -1,0 +1,17 @@
+{
+  "id": "9b974838-43d5-48d6-a974-2332cbf3ec27",
+  "scriptName": "夜之城·隐藏金融结算回执",
+  "findRegex": "/<nc_finance_receipt\\b[^>]*>[\\s\\S]*?<\\/nc_finance_receipt\\s*>/gi",
+  "replaceString": "",
+  "trimStrings": [],
+  "placement": [
+    2
+  ],
+  "disabled": false,
+  "markdownOnly": true,
+  "promptOnly": false,
+  "runOnEdit": true,
+  "substituteRegex": 0,
+  "minDepth": null,
+  "maxDepth": null
+}
