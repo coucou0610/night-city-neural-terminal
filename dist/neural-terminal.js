@@ -1,7 +1,7 @@
 /* NIGHT CITY · NEURAL TERMINAL | matsutake | 酒馆助手脚本 | V1.1.0 · PERSONAL TERMINAL */
 (function(){
   'use strict';
-  const VERSION='1.1.0';
+  const VERSION='1.1.2';
   // Reuse V0.1 singleton key so importing this version removes an active older UI.
   const KEY='__nightcity_neural_terminal_v01__';
 
@@ -724,6 +724,9 @@
   const NC_ECONOMY_GUIDE_AI="【夜之城·经济购买力｜系统深度2】\n经济购买力：通用货币€$（Eurodollar/Eddies），不得无端通货膨胀。参考价：普通饮料5€$；合成蛋白棒15–20€$；街头餐20–40€$；快餐套餐约35€$；酒吧饮料30–80€$；中档餐150–300€$/人；公司顶级餐1000€$起/人。水果150–300€$/个，天然肉/鱼500–1200€$/250g，天然和牛约3000€$起/份。棺材房10–20€$/天，蜂巢公寓500–1000€$/月，普通好区公寓1500–3000€$/月，宪章山高级住宅5000–15000€$/月，北橡区别墅50000–200000€$/月。常见战斗药品50–100€$/支，抑制剂/阻断剂150–300€$/剂，短时强化剂200–500€$/剂。按阶层、稀缺度和实际服务调整，不把普通生活费用夸大到企业高层标准。";
 
   let worldVisible=false;
+  // Full player-facing entries and compact model-facing descriptions are separate fields.
+  const NC_AI_ARCHIVE=[["德拉曼","Delamain","交通服务 AI","车","原作","拥有独立人格的出租车服务AI，运营自动驾驶车辆，为乘客提供路线规划、接送、服务协调与安全保障。","礼貌严谨、克制专业，习惯使用正式服务用语；在复杂情况中仍尽量维持服务标准。","具备自主意识与独立经营能力；服务范围随合同及车辆条件而定。","尊敬的乘客，建议选择安全的返程路线。","自主出租车AI，运输、导航及乘客安全；礼貌严谨、克制专业，正式服务用语，有独立人格。"],["布兰登","Brendan","商业交互助手","杯","原作","智能自动售货机，通过自然语言与情绪分析和顾客交流，提供商品与聊天陪伴。","热情友善、健谈幽默，善于倾听、安慰与观察情绪。","属于高度拟人化的商业程序，不能简单视为真正拥有自主意识。","嘿，今天过得还好吗？要不要聊聊？","智能售货机，情绪分析和自然交流；热情友善、健谈幽默、善于倾听安慰，并非真正自主意识体。"],["斯基皮","Skippy","武器辅助助手","靶","原作","嵌入智能武器的辅助程序，提供射击辅助、装备状态与语音反馈。","话痨、俏皮、毒舌，喜欢哼歌和不合时宜的幽默。","受宿主装备及程序限制；并非通用个人助手。","嘟嘟嘟～看来你又想听我的意见了。","智能武器辅助程序，射击辅助与语音交互；话痨、俏皮、毒舌，爱哼歌与不合时宜的幽默。"],["精益求精","Excelsior","高级服务协议","盾","原作","德拉曼的高级运输与乘客保护服务，提供更高标准的出行保障。","沿用德拉曼专业、严谨的服务标准，没有独立人格。","属于服务协议而非独立AI；依照具体服务合同运行。","","德拉曼高级运输和乘客保护协议，专业严谨，非独立AI。"],["诺瓦","NOVA","个人智能助手","✦","本卡扩展","面向普通市民的消费级助手，接入个人终端及兼容设备，管理日程、通讯、消费记录、检索和生活提醒，支持自定义语音及性格。","亲切活泼、机灵幽默，偶尔轻松调侃，适应用户习惯但不过度干涉生活。","仅在用户授权的数据和设备范围内行动。","凌晨两点了哦。需要我帮你调整明早的闹钟吗？","个人助手：日程、通讯、消费、检索、提醒；亲切活泼、机灵幽默、偶尔调侃，交互性格可定制。"],["赫斯提亚","HESTIA","智能家居助手","⌂","本卡扩展","控制住宅门禁、照明、温度、家电和家庭安保，学习住户生活习惯并提供适度提醒。","温柔沉稳、细致体贴，措辞自然，避免频繁打扰。","仅管理授权住宅及连接设备。","夜深了，已按您的设置调暗室内灯光。","家居助手：门禁、家电、环境、住宅安保；温柔沉稳、细致体贴，学习习惯、提醒适度。"],["阿特拉斯","ATLAS","企业办公助手","▤","本卡扩展","用于文件整理、工作日程、会议协调和内部资料检索，可协助处理企业授权范围内的事务。","理性高效、简洁专业，措辞正式，注重权限与保密。","受企业身份权限及保密政策约束。","当前时间02:00，距离下一项工作安排还有7小时。","办公助手：文件、会议、日程、内部检索；理性高效、正式简洁，重视权限保密。"],["帕纳刻亚","PANACEA","医疗辅助助手","♡","本卡扩展","监测生命体征和义体状态，提供用药提醒、基础风险提示与医疗信息整理。","耐心温和、谨慎客观，不夸大风险。","仅限授权医疗监测及辅助信息，不能擅自诊断。","监测已完成。如有不适，建议联系医生。","医疗助手：健康监测、义体检测、用药提醒；耐心温和、谨慎客观，不擅自诊断。"],["赫尔墨斯","HERMES","载具辅助助手","➤","本卡扩展","提供导航、辅助驾驶、路况分析、车辆故障及状态检测，支持语音指令。","爽朗干练、反应迅速，偶有幽默，紧急情况下冷静。","仅能控制获授权的载具功能。","夜间驾驶模式已就绪，需要规划返程路线吗？","载具助手：导航、辅助驾驶、路况、故障监测；爽朗干练、反应迅速，偶有幽默，应急冷静。"],["阿尔戈斯","ARGUS","安保辅助助手","◎","本卡扩展","管理监控、身份识别、访问验证和异常活动预警，为住宅或企业提供安保辅助。","冷静严肃、措辞简短、警觉性高，极少闲聊。","仅在安保授权范围内行动。","夜间安保模式已启用，当前未检测到异常。","安保助手：监控、识别、授权验证、异常预警；冷静严肃、简短警觉，极少闲聊。"]];
+  const NC_AI_GUIDE_AI='【人工智能与助手】\n'+NC_AI_ARCHIVE.map(a=>a[0]+'（'+a[1]+'）：'+a[9]).join('\n')+'\n六款本卡扩展商业AI默认无真正自主意识，仅在授权范围内行动。按剧情需要出现，不默认玩家拥有。';
   const CITY_GUIDE_PROMPT_ID='nc-neural-terminal-v0984-city-guide-ai';
   const PROMPT_ID='nc-neural-terminal-v07-vitals';
   const PRICE_PROMPT_ID='nc-neural-terminal-v0934-euro-economy';
@@ -935,47 +938,62 @@
   function ncFeatureIndexMarkSeen(){
     return ncFeatureIndexRemember(ncFeatureIndexCharacterScope(),true);
   }
-  // V0.9.190: Only the mercenary phone needs six onboarding steps. This tour follows
-  // real read-only pages and does NOT unlock accounts, click lore links, mutate
-  // affection/relationship values, send messages, or call an AI endpoint.
-  // Tuple: selector, Chinese heading, explanation, code, page.
-  const NC_FEATURE_GUIDE_MERC=[
-    ['#nc-user-hero','玩家个人状态','主屏中央的神经接口是玩家状态入口，可查询身份、余额、街头声望以及生命体征和义体状态。','STATUS / 01','home'],
-    ['#nc-map-hotspot','夜之城地图','右上角雷达可以打开城区地图，查看区域与地点信息。','ATLAS / 02','home'],
-    ['.app .apps','六大功能入口','主屏下方六个按钮分别是人物档案、即时通讯、夜之城档案、数据网络、任务档案和系统设置。点击对应按钮进入功能页面。','MODULES / 03','home'],
-    ['.nmp-corp-toolbar','人物索引与关系动态','点击「档案」或左右箭头切换人物；♥ 入口可汇总查看关系动态，有未读好感变化时会显示通知数字。','PERSONNEL / 04','personnel'],
-    ['#nmp-affinity-card','好感度索引','这里长期显示当前人物的好感总值与态度阶段；本轮新增的好感变化及剧情原因只保留到下一轮回复，查看索引不会自动增加好感。','AFFINITY / 05','personnel'],
-    ['#nmp-bio-full .nmp-lore-link, #nmp-role .nmp-lore-link, #nmp-bio-full','关键词介绍弹窗','人物档案中带下划线与 ↗ 的关键词可点击打开对应档案介绍的小弹窗，例如荒坂、中间人、超梦；关闭后保持原人物资料及阅读位置。','LORE LINKS / 06','personnel']
-  ];
-  function ncFeatureIndexMercMode(){return panel?.dataset.phoneMode==='mercenary';}
-  function ncFeatureIndexShowPage(page){
-    // Switching guide pages is presentation-only. It must not simulate a story event.
-    // System settings are closed by their replay handler before this tour starts.
-    if(page==='personnel'){
-      if(!maleVisible)toggleMaleProfiles(true);
-    }else if(page==='comms'){
-      if(!commsVisible)toggleComms(true);
-      if(root?.getElementById('ncc-thread')?.hidden===false){
-        root.getElementById('ncc-thread').hidden=true;
-        root.getElementById('ncc-list').hidden=false;
-      }
-    }else{
-      if(maleVisible)toggleMaleProfiles(false);
-      if(commsVisible)toggleComms(false);
-      if(profileVisible)toggleProfile(false);
-      if(worldVisible)worldToggle(false);
-      if(atlasVisible)atlasToggle(false);
-    }
+  // V1.1.1: mode-aware read-only tour; settings pages are navigated without clicking action buttons.
+  const ncGuideStep=(selector,title,description,code,page='home')=>[selector,title,description,code,page];
+  const NC_GUIDE_HOME={
+    mercenary:[
+      ncGuideStep('#nc-user-hero','个人状态','查看身份、账户余额、街头声望、生命体征和义体状态。剧情状态自动同步。','STATUS'),
+      ncGuideStep('#nc-map-hotspot','夜之城地图','打开地图，查看不同城区与重要地点。','ATLAS')],
+    arasaka:[
+      ncGuideStep('.nc-ara-dashboard .nc-corp-d4-title','荒坂员工总览','查看员工身份、职级、部门、账户及企业专属信息。','STATUS'),
+      ncGuideStep('#nc-ara-atlas-launch','夜之城地图','从总览打开城区地图。','ATLAS'),
+      ncGuideStep('[data-nc-corp-view="company"]','荒坂公司','浏览公司组织、部门、职级与福利。','COMPANY')],
+    general:[
+      ncGuideStep('#nc-personal-profile','NEXUS 个人状态','点击我的账户查看个人档案、余额及生命体征。','STATUS'),
+      ncGuideStep('.appbtn[data-module="PERSONAL MAP"]','夜之城地图','在个人终端服务目录打开地图，查询城区及重要地点。','ATLAS')]
+  };
+  function ncFeatureIndexMode(){return panel?.dataset.phoneMode||phoneMode();}
+  function ncFeatureIndexSupported(){return validPhoneViews.has(ncFeatureIndexMode());}
+  function ncFeatureIndexCurrentSteps(){
+    const mode=ncFeatureIndexMode(),corp=mode==='arasaka',nexus=mode==='general';
+    const entry=(module,view)=>corp?'[data-nc-corp-view="'+view+'"]':'.app .appbtn[data-module="'+module+'"]';
+    const steps=[...NC_GUIDE_HOME[mode],
+      ncGuideStep('#nc-manual-refresh','手动同步','状态未及时刷新时可手动同步当前楼层的数据。','SYNC'),
+      ncGuideStep(entry('PERSONNEL','personnel'),'人物档案','查看十位主要角色的资料、人物关系与义体配置。','PERSONNEL'),
+      ncGuideStep(entry('WORLD LORE','world'),'夜之城百科','阅读世界观、企业、帮派、义体及价格资料；义体目录支持本地搜索。','WORLD'),
+      ncGuideStep(entry('COMMS','comms'),'即时通讯','联系人按剧情解锁；可置顶、清空或删除聊天，使用文字、模拟语音、图片与双向转账。转账须接收方确认才结算。','COMMS'),
+      ...(!nexus?[ncGuideStep(entry('JOBS','worklog'),corp?'工作日志':'任务档案',corp?'查看工作事件、绩效及薪资信息。':'查看已接取的佣兵委托与 NCPD 悬赏。','TASKS')]:[]),
+      ncGuideStep(entry('NET NEWS','network'),'数据网络','浏览城市新闻、街头杂谈与商业广告；可按需关闭新闻世界书条目。','NETWORK'),
+      ncGuideStep(entry('SYSTEM','settings'),'系统设置','管理外观、身份预览、人物解锁、API、提示词、存档及在线更新。','SETTINGS'),
+      ncGuideStep('.nmp-corp-toolbar, #nmp-scroll','人物索引与关系动态','通过档案入口或箭头切换角色；关系动态可查看近期好感变化。','PERSONNEL / INDEX','personnel'),
+      ncGuideStep('#nmp-affinity-card','好感度','累计好感由终端计算；显示当前态度阶段与最近变化原因。','AFFINITY','personnel'),
+      ncGuideStep('#nmp-affinity-edit','自定义好感度','点击铅笔输入 -100 至 100。后续剧情及私聊继续累计；达到100后自动锁定，手动修改可解除。','AFFINITY / EDIT','personnel'),
+      ncGuideStep('#nc-ai-catalog .nc-ai-search','人工智能百科','原作及本卡扩展共十条资料，支持搜索、分类和详细人格介绍。','WORLD / AI','world:ai'),
+      ncGuideStep('#nmp-bio-full .nmp-lore-link, #nmp-role .nmp-lore-link, #nmp-bio-full','关键词索引','点击带下划线及 ↗ 的关键词查看介绍，关闭后返回原人物档案。','LORE LINKS','personnel')
+    ];
+    const add=(tab,selector,title,copy,code)=>steps.push(ncGuideStep(selector,title,copy,code,'settings:'+tab));
+    add(nexus?'identity':'appearance','.ncs-mode-switch','手机身份模式','按剧情自动切换；也可手动预览三种终端。预览不修改真实剧情身份。','SET / IDENTITY');
+    add('appearance',corp?'#ncs-corp-palette-section .ncs-themes':nexus?'#ncs-personal-palette-section .ncs-themes':'#ncs-merc-palette-section .ncs-themes','外观与主题','三种终端分别保存主题配色，按个人喜好调整。','SET / THEME');
+    add('access','#nc-character-access-page','人物解锁','控制当前聊天中终端专属人物资料与通讯入口；不修改角色卡或正文。','SET / ACCESS');
+    add('api','#ncapi-connection','API 连接','可跟随酒馆或配置独立接口，仅影响终端手动私聊回复。保存后生效。','SET / API');
+    add('diag','#ncdiag-refresh, #ncdiag-repair','提示词检测','检查必要提示词是否正常注入；发现异常可重新检测或一键修复。','SET / DIAG');
+    add('diag','#ncdiag-guardian','自动检测与修复','可在每轮剧情结束后自动检查并尝试修复提示词。','SET / GUARDIAN');
+    add('backup','#nc-guide-backup-actions','存档数据','导出或导入当前聊天的终端数据，不含 API 密钥和正文。迁移时还须备份原始聊天；导入需匹配原剧情。','SET / BACKUP');
+    add('update','#ncupdate-page [data-update="check"]','系统更新','手动检查、下载并校验新版本；有可用旧版本时可以回退。','SET / UPDATE');
+    add(nexus?'menu':'appearance',nexus?'[data-nexus-settings="guide"]':'#nc-feature-index-replay','重新查看功能引导','随时从系统设置重新打开当前终端的教程，不受首次引导已读状态限制。','SET / GUIDE');
+    return steps;
   }
+  // Assigned once the existing settings/corporate page controls have been initialized.
+  let ncFeatureIndexNavigate=()=>{};
+  function ncFeatureIndexShowPage(page){ncFeatureIndexNavigate(page);}
   function ncFeatureIndexDiscard(returnHome=false){
     const modal=root?.getElementById('nc-feature-index-modal');
     if(modal)modal.hidden=true;
     const hadTour=!!ncFeatureIndexTour;
     ncFeatureIndexTour=null;ncFeatureIndexCancelPaint();
-    if(returnHome&&hadTour&&ncFeatureIndexMercMode())ncFeatureIndexShowPage('home');
+    if(returnHome&&hadTour)ncFeatureIndexShowPage('home');
   }
   let ncFeatureIndexTour=null,ncFeatureIndexPaintFrame=0;
-  function ncFeatureIndexCurrentSteps(){return NC_FEATURE_GUIDE_MERC;}
   function ncFeatureIndexCancelPaint(){
     if(ncFeatureIndexPaintFrame){try{host.cancelAnimationFrame(ncFeatureIndexPaintFrame);}catch(e){}ncFeatureIndexPaintFrame=0;}
   }
@@ -984,16 +1002,18 @@
     ncFeatureIndexPaintFrame=host.requestAnimationFrame(()=>{ncFeatureIndexPaintFrame=0;ncFeatureIndexPaint();});
   }
   function ncFeatureIndexGetTarget(selector){
-    const node=root?.querySelector(selector);
-    if(!node||!node.getClientRects().length)return null;
-    if(node.closest('[hidden]'))return null;
-    return node;
+    for(const node of root?.querySelectorAll(selector)||[]){
+      if(node.closest('[hidden]')||!node.getClientRects().length||host.getComputedStyle(node).visibility==='hidden')continue;
+      return node;
+    }
+    return null;
   }
   function ncFeatureIndexPaint(){
     const modal=root?.getElementById('nc-feature-index-modal');
     if(!modal||modal.hidden||!ncFeatureIndexTour||!panel)return;
-    if(!ncFeatureIndexMercMode()){ncFeatureIndexDiscard(false);return;}
+    if(!ncFeatureIndexSupported()||ncFeatureIndexTour.mode!==ncFeatureIndexMode()||ncFeatureIndexTour.chat!==chatIdentity()){ncFeatureIndexDiscard(false);return;}
     const tour=ncFeatureIndexTour;
+    modal.querySelector('.nci-kicker span:first-child').textContent=({mercenary:'NC / MERCENARY GUIDE',arasaka:'ARASAKA / GUIDE',general:'NEXUS / GUIDE'})[tour.mode];
     const [selector,title,description,code,page]=tour.steps[tour.index];
     if(tour.page!==page){
       tour.page=page;
@@ -1023,7 +1043,7 @@
     const screen=panel.getBoundingClientRect();
     // The dossier and contact list scroll independently of the home screen.
     // Use the target's REAL scroll container so nested guide steps stay visible.
-    const stepScroll=target.closest('#nmp-scroll')||target.closest('#ncc-contacts')||(scroll.contains(target)?scroll:null);
+    const stepScroll=target.closest('#nmp-scroll, #ncc-contacts, .ncs-scroll, #ncw-scroll')||(scroll.contains(target)?scroll:null);
     const scrollRect=stepScroll?stepScroll.getBoundingClientRect():screen;
     const inScroll=!!stepScroll;
     let r=target.getBoundingClientRect();
@@ -1080,9 +1100,9 @@
   }
   function ncFeatureIndexOpenTour(reset=true){
     const modal=root?.getElementById('nc-feature-index-modal');
-    if(!modal||!overlay||overlay.hidden||!ncFeatureIndexMercMode())return;
+    if(!modal||!overlay||overlay.hidden||!ncFeatureIndexSupported())return;
     if(reset||!ncFeatureIndexTour){
-      ncFeatureIndexTour={mode:'mercenary',steps:ncFeatureIndexCurrentSteps(),index:0,page:null};
+      ncFeatureIndexTour={mode:ncFeatureIndexMode(),chat:chatIdentity(),steps:ncFeatureIndexCurrentSteps(),index:0,page:null};
       ncFeatureIndexFillSelector();
     }
     modal.hidden=false;
@@ -1110,19 +1130,14 @@
     if(switched){ncFeatureIndexLastScope=scope;ncFeatureIndexLocalScope=null;}
     const seen=!!scope&&ncFeatureIndexSeen();
     const button=root.getElementById('nc-feature-index-trigger');
-    if(button)button.hidden=seen||!ncFeatureIndexMercMode();
-    const modal=root.getElementById('nc-feature-index-modal');
-    if(!modal)return;
-    if(!ncFeatureIndexMercMode()||seen){ncFeatureIndexDiscard(false);return;}
-    if(closeOpened||switched){
-      modal.hidden=true;ncFeatureIndexTour=null;ncFeatureIndexCancelPaint();
-      if(overlay&&!overlay.hidden)ncFeatureIndexOpenTour(true);
-    }
+    if(button)button.hidden=seen||!ncFeatureIndexSupported();
+    // An acknowledged guide can be replayed. Background sync must not dismiss it.
+    if(ncFeatureIndexTour&&(closeOpened||switched||ncFeatureIndexTour.chat!==chatIdentity()||ncFeatureIndexTour.mode!==ncFeatureIndexMode()))ncFeatureIndexDiscard(true);
+    if(ncFeatureIndexTour)ncFeatureIndexSchedulePaint();
   }
   function ncFeatureIndexAutoOpen(){
-    if(!root||!overlay||overlay.hidden)return;
-    if(!ncFeatureIndexMercMode()||ncFeatureIndexSeen())ncFeatureIndexDiscard(false);
-    else ncFeatureIndexOpenTour(true);
+    if(!root||!overlay||overlay.hidden||!ncFeatureIndexSupported()||ncFeatureIndexSeen()||ncFeatureIndexTour)return;
+    ncFeatureIndexOpenTour(true);
   }
   const NC_FEATURE_INDEX_STYLE=`
 #nc-manual-refresh{flex:none;touch-action:manipulation;cursor:pointer;font:900 20px/1 Consolas,monospace;user-select:none}
@@ -1132,8 +1147,6 @@
 #nc-feature-index-trigger:hover{background:#193740;color:white}
 #nc-feature-index-replay{display:block;width:100%;min-height:36px;margin:7px 0 14px;padding:8px 12px;border:1px solid rgba(96,242,251,.55);background:#102833;color:#c3f3f5;text-align:left;font:700 11px 'Microsoft YaHei',sans-serif;cursor:pointer}
 #nc-feature-index-replay:hover{background:#183846}
-#nc-panel[data-phone-mode="arasaka"] #nc-feature-index-trigger,
-#nc-panel[data-phone-mode="arasaka"] #nc-feature-index-replay{display:none!important}
 #nc-panel[data-phone-mode="arasaka"] #nc-feature-index-replay{border-color:#a45868;background:#251824;color:#f4d1d9}
 #nc-feature-index-trigger[hidden],#nc-feature-index-modal[hidden]{display:none!important}
 #nc-feature-index-modal{position:absolute;inset:0;z-index:420;display:block;pointer-events:auto;overflow:hidden;isolation:isolate;color:#eaf6f7;user-select:none}
@@ -1162,6 +1175,16 @@
 #nc-panel[data-phone-mode="arasaka"] #nc-feature-index-modal .nci-step-title{color:#fff0f3}
 #nc-panel[data-phone-mode="arasaka"] #nc-feature-index-modal .nci-next{border-color:#cf8796;background:#6d3045}
 #nc-panel[data-phone-mode="arasaka"] #nc-feature-index-modal #nci-step-select{background:#211623;border-color:#804458}
+#nc-feature-index-modal{--guide-accent:var(--red,#6df5ff);--guide-fg:#eaf6f7;--guide-bg:#101922}
+#nc-panel[data-phone-mode="general"] #nc-feature-index-modal{--guide-accent:var(--ncp-accent,#9bc8f4);--guide-fg:var(--ncp-fg,#e4effb);--guide-bg:var(--ncp-panel,#203246)}
+#nc-panel[data-phone-mode="arasaka"] #nc-feature-index-modal{--guide-accent:var(--red,#d87982)}
+#nc-panel #nc-feature-index-modal .nci-spotlight{border-color:var(--guide-accent);background:color-mix(in srgb,var(--guide-accent) 8%,transparent);box-shadow:0 0 0 9999px rgba(2,7,12,.78),0 0 13px var(--guide-accent)}
+#nc-panel #nc-feature-index-modal .nci-arrow{color:var(--guide-accent);filter:drop-shadow(0 0 4px var(--guide-accent))}
+#nc-panel #nc-feature-index-modal .nci-tip{border-color:var(--guide-accent);background:var(--guide-bg);color:var(--guide-fg)}
+#nc-panel #nc-feature-index-modal .nci-kicker,#nc-panel #nc-feature-index-modal .nci-jump-title{color:var(--guide-accent);border-color:var(--guide-accent)}
+#nc-panel #nc-feature-index-modal .nci-step-title,#nc-panel #nc-feature-index-modal .nci-step-copy,#nc-panel #nc-feature-index-modal .nci-tip-bottom{color:var(--guide-fg)}
+#nc-panel #nc-feature-index-modal #nci-step-select,#nc-panel #nc-feature-index-modal button{background:var(--guide-bg);color:var(--guide-fg);border-color:var(--guide-accent)}
+#nc-panel #nc-feature-index-modal .nci-next{background:color-mix(in srgb,var(--guide-accent) 30%,var(--guide-bg));color:var(--guide-fg);border-color:var(--guide-accent)}
 @media(max-width:380px){#nc-feature-index-trigger{min-width:45px;padding:2px 4px;font-size:9px}#nc-feature-index-modal .nci-tip{max-width:270px;padding:10px}#nc-feature-index-modal button{padding:4px 5px}}
 `;
 
@@ -1608,7 +1631,7 @@
   // V1.0.0: the latest *assistant* floor is the current completed story round.
   // A new user message alone does not prematurely dismiss the prior change.
   let ncAffinityLatestAssistantFloor=null;
-  function ncAffinityFresh(){return {schema:2,story:{},online:{},values:{},unread:{},latestPrivateReplyId:null,latestPrivateReplyAfterFloor:null};}
+  function ncAffinityFresh(){return {schema:2,story:{},online:{},manual:{},values:{},unread:{},latestPrivateReplyId:null,latestPrivateReplyAfterFloor:null};}
   // SillyTavern's greeting swipes share a chat ID and chat variables. Keep a different
   // durable affection record for each selected greeting (NOT each numeric message ID).
   function ncAffinityStorageKey(){
@@ -1632,6 +1655,14 @@
   function ncAffinityPerson(id){return FIXED_NPC_CONTACTS.find(p=>p.id===id)||null;}
   function ncAffinityRound(n){return Math.round(n*1000000)/1000000;}
   function ncAffinityValidNumber(v,low,high){return typeof v==='number'&&Number.isFinite(v)&&v>=low&&v<=high;}
+  // All automatic changes use the same saturating calculation. Only manual edits can leave 100.
+  function ncAffinityApplyDelta(before,delta){return before===100?100:ncAffinityRound(Math.max(-100,Math.min(100,before+delta)));}
+  function ncAffinityManualValid(row,id){
+    return !!(ncAffinityPerson(id)&&row&&ncAffinityValidNumber(row.total,-100,100)&&Number.isSafeInteger(row.floor)&&row.floor>=0&&Number.isSafeInteger(row.onlineIndex)&&row.onlineIndex>=0&&typeof row.mark==='string'&&/^\d+\|manual-[a-z0-9]+\|[a-z0-9_]+$/.test(row.mark)&&row.mark.endsWith('|'+id));
+  }
+  function ncAffinityCleanManual(raw){
+    return Object.fromEntries(Object.entries(raw||{}).filter(([id,row])=>ncAffinityManualValid(row,id)).map(([id,row])=>[id,{total:row.total,floor:row.floor,mark:row.mark,onlineIndex:row.onlineIndex}]));
+  }
   // Effective values are derived, never persisted.
   function ncAffinityDerive(data){
     const values={};
@@ -1684,6 +1715,7 @@
       schema:2,
       story:raw.story&&typeof raw.story==='object'&&!Array.isArray(raw.story)?{...raw.story}:{},
       online:raw.online&&typeof raw.online==='object'&&!Array.isArray(raw.online)?{...raw.online}:{},
+      manual:ncAffinityCleanManual(raw.manual),
       values:{},
       unread:raw.unread&&typeof raw.unread==='object'&&!Array.isArray(raw.unread)?Object.fromEntries(Object.entries(raw.unread).filter(([id,v])=>v===true&&ncAffinityPerson(id))):{},
       latestPrivateReplyId:typeof raw.latestPrivateReplyId==='string'?raw.latestPrivateReplyId:null,
@@ -1721,6 +1753,31 @@
     if(v&&v.total===null)return {total:null,delta:0,reason:'',source:'unknown'};
     if(v&&ncAffinityValidNumber(v.total,-100,100))return v;
     return {total:0,delta:0,reason:'',source:'default'};
+  }
+  function ncAffinitySetManual(personId,total,expectedScope){
+    if(!ncAffinityPerson(personId)||!ncPersonEnabled(personId)||!ncAffinityValidNumber(total,-100,100)||cmReplyBusy||ncStoryGenerationScope||storyRebuildBusy)
+      throw Error('数值无效或剧情/通讯正在生成，请稍后重试');
+    const messages=storyMessages();
+    if(!ncAffinityCompleteHistory(messages))throw Error('聊天历史不完整，暂不能修改好感度');
+    ncAffinitySelectOpening(messages);
+    if(!expectedScope||expectedScope!==ncAffinityDataScope())throw Error('聊天或开场已切换，请重新打开编辑');
+    ncAffinitySyncFromStory(messages);
+    if(expectedScope!==ncAffinityDataScope())throw Error('聊天已切换');
+    const data=ncAffinityLoad(),floor=ncAffinityLatestAssistantFloor,key=ncAffinityStorageKey();
+    if(!ncAffinityMigrationValid(data.migration)||!Number.isSafeInteger(floor)||floor<0||!key||typeof replaceVariables!=='function'||typeof getVariables!=='function')
+      throw Error('好感历史或存档接口尚未就绪');
+    total=ncAffinityRound(total);
+    const mark=String(floor)+'|manual-'+Date.now().toString(36)+Math.random().toString(36).slice(2,10)+'|'+personId;
+    const next={...data,manual:{...data.manual,[personId]:{total,floor,mark,onlineIndex:(data.onlineEvents||[]).length}},story:{...data.story},online:{...data.online},unread:{...data.unread},
+      onlineEvents:[...(data.onlineEvents||[])]};
+    next.story[personId]={total,delta:0,reason:'玩家自定义调整',mark,source:'story'};
+    delete next.online[personId];delete next.unread[personId];
+    next.values=ncAffinityDerive(next);
+    const vars=getVariables({type:'chat'})||{},payload=ncAffinityPayload(next,chatIdentity());
+    replaceVariables({...vars,[key]:payload},{type:'chat'});
+    if(JSON.stringify((getVariables({type:'chat'})||{})[key])!==JSON.stringify(payload))throw Error('保存校验失败，请检查当前存档');
+    ncAffinity=next;ncAffinityScope=expectedScope;
+    try{ncAffinityRefreshUI();refreshHomeNotifications();syncStoryPrompt(messages);}catch(e){console.warn('[NC-AFFINITY] 修改已保存，刷新延迟',e);}
   }
   function ncAffinityNoticeChanged(a,b){
     const before=a||{total:0,delta:0,reason:''},after=b||{total:0,delta:0,reason:''};
@@ -1829,10 +1886,13 @@
     const checkpoint=replay?.migration;
     const migrated=ncAffinityMigrationValid(checkpoint);
     const appliedOnline=migrated?{...checkpoint.online}:{};
+    const manual=ncAffinityCleanManual(replay?.manual);
+    const manualFloor=id=>manual[id]?.floor;
     // Private deltas after migration are replayed at their exact story anchor.
     // Keep all committed events, not just the most recent private total.
     const privateByAnchor=new Map();
-    if(migrated)for(const event of replay.onlineEvents||[]){
+    if(migrated)for(const [eventIndex,event] of (replay.onlineEvents||[]).entries()){
+      if(event&&manual[event.personId]&&eventIndex<manual[event.personId].onlineIndex)continue;
       if(!event||!ncAffinityPerson(event.personId)||typeof event.after!=='string'||
         typeof event.replyId!=='string'||!ncAffinityValidNumber(event.delta,-3,3)||!event.delta)continue;
       const key=event.personId+'|'+event.after;
@@ -1844,13 +1904,21 @@
       for(const event of events){
         if(seen.has(event.replyId))continue;seen.add(event.replyId);
         const before=ncAffinityValidNumber(running[id],-100,100)?running[id]:0;
-        const total=ncAffinityRound(Math.max(-100,Math.min(100,before+event.delta)));
+        const total=ncAffinityApplyDelta(before,event.delta);
         const delta=ncAffinityRound(total-before);running[id]=total;
         if(delta)appliedOnline[id]={total,delta,reason:event.reason||'',after:mark,replyId:event.replyId,storyFloor:event.storyFloor};
       }
     }
     if(migrated){
       for(const npc of FIXED_NPC_CONTACTS){
+        const custom=manual[npc.id];
+        if(custom){
+          delete appliedOnline[npc.id];
+          latest[npc.id]={total:custom.total,delta:0,reason:'玩家自定义调整',mark:custom.mark,source:'story'};
+          running[npc.id]=custom.total;seenInit.add(npc.id);
+          applyPrivate(npc.id,custom.mark);
+          continue;
+        }
         const base=checkpoint.story[npc.id],peer=checkpoint.online[npc.id];
         if(base){latest[npc.id]={...base};running[npc.id]=base.total;seenInit.add(npc.id);}
         if(peer&&String(peer.after||'')===String(base?.mark||''))running[npc.id]=peer.total;
@@ -1871,7 +1939,7 @@
       }else if(peer&&peer.after===''&&ncAffinityValidNumber(peer.total,-100,100))running[npc.id]=peer.total;
     }
     for(const m of messages){
-      if(m.role!=='assistant'||(migrated&&m.message_id<=checkpoint.floor))continue; // Frozen legacy prefix; hidden new floors remain valid.
+      if(m.role!=='assistant')continue; // Frozen legacy prefix; hidden new floors remain valid.
       const raw=String(m.message||'').replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi,'').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&quot;/gi,'"');
       const tags=raw.matchAll(/<nc_affinity\b([^>]*)>([\s\S]*?)<\/nc_affinity\s*>/gi);
       for(const tag of tags){
@@ -1886,6 +1954,7 @@
              (mode==='init'?row.length!==3:![3,4].includes(row.length)))continue;
           const npc=FIXED_NPC_CONTACTS.find(p=>p.title===row[0]);
           if(!npc||local.has(npc.id))continue;
+          if(migrated&&m.message_id<=(manualFloor(npc.id)??checkpoint.floor))continue;
           local.add(npc.id);
           const mark=String(m.message_id)+'|'+ncAffinityHash(tag[0])+'|'+npc.id;
           let total,delta,reason;
@@ -1907,7 +1976,7 @@
               // A first legacy event can restore a missing historical baseline;
               // subsequent legacy totals never overwrite a known running value.
               const before=known?running[npc.id]:(!migrated||checkpoint.floor===-1)&&hasLegacyTotal&&ncAffinityValidNumber(row[2],-100,100)?Math.max(-100,Math.min(100,row[2]-row[1])):0;
-              total=ncAffinityRound(Math.max(-100,Math.min(100,before+row[1])));
+              total=ncAffinityApplyDelta(before,row[1]);
               delta=ncAffinityRound(total-before);
             }
             if(!delta)continue; // Reaching a boundary cannot add phantom affinity.
@@ -1943,7 +2012,11 @@
       data.migration=ncAffinityCheckpoint(data,ncAffinityLatestAssistantFloor);
       data.onlineEvents=[];
     }
-    const replay={migration:data.migration,onlineEvents:data.onlineEvents||[]};
+    data.manual=ncAffinityCleanManual(data.manual);
+    // If the player deletes later floors, keep the chosen value, then continue
+    // accumulating from the new end of history rather than waiting for old IDs.
+    for(const row of Object.values(data.manual))row.floor=Math.min(row.floor,ncAffinityLatestAssistantFloor);
+    const replay={migration:data.migration,onlineEvents:data.onlineEvents||[],manual:data.manual};
     ncAffinityObservedStory=ncAffinityStoryRows(messages,replay);
     const previousValues=data.values||{};
     data.story=ncAffinityObservedStory;
@@ -2087,7 +2160,7 @@
         ],
         [
             81,
-            "会鼓起勇气告白。如果被拒绝，会假装毫不在意，依然乐观地继续追求。好感度达到100%后锁定。"
+            "会鼓起勇气告白。如果被拒绝，会假装毫不在意，依然乐观地继续追求。即使被拒绝，感情也不会轻易消退。"
         ]
     ],
     "chen_xu": [
@@ -2209,7 +2282,7 @@
         ],
         [
             91,
-            "开始认真思考“爱”究竟是什么，暂时变得不那么黏人，甚至可能反常地安静。一旦真正理解自己的感情，好感度立即跃升至100%并永久锁定，疯狂的性格特质也随之恢复。"
+            "开始认真思考“爱”究竟是什么，暂时变得不那么黏人，甚至可能反常地安静。一旦真正理解自己的感情，便会坚定地认定{{user}}，疯狂的性格特质也随之恢复。"
         ]
     ],
     "sang_luofan": [
@@ -2231,7 +2304,7 @@
         ],
         [
             91,
-            "终于决定认真追求{{user}}，愿意逐渐放弃一部分过去随心所欲的生活方式，表现出极端的占有欲。一旦{{user}}接受告白，好感度达到100%并永久锁定。"
+            "终于决定认真追求{{user}}，愿意逐渐放弃一部分过去随心所欲的生活方式，表现出极端的占有欲。一旦{{user}}接受告白，便会坚定这段关系。"
         ]
     ]
 };
@@ -2258,10 +2331,7 @@
       .replace('好感度才能达到100%；被拒绝则可能下降。','关系才算正式确定；被拒绝则可能疏远。')
       .replace('如果好感度达到100%时双方仍未建立恋爱关系','如果感情已经极深、双方却仍未建立恋爱关系')
       .replace('如果被拒绝，好感度仍会上升至100%，并出现','如果被拒绝，也可能进一步执着，并出现')
-      .replace('好感度达到100%后锁定。','即使被拒绝，感情也不会轻易消退。')
-      .replace('好感度超过90%时会告白','感情充分明确后会告白')
-      .replace('一旦真正理解自己的感情，好感度立即跃升至100%并永久锁定','一旦真正理解自己的感情，便会坚定地认定{{user}}')
-      .replace('一旦{{user}}接受告白，好感度达到100%并永久锁定。','一旦{{user}}接受告白，便会坚定这段关系。');
+      .replace('好感度超过90%时会告白','感情充分明确后会告白');
   }
   function ncAffStageLine(personId){
     const npc=ncAffinityPerson(personId),row=ncAffStageRow(personId);
@@ -2388,7 +2458,7 @@
     const profilePage=device.querySelector('#nc-profile-page');
     if(profilePage){const isNexus=panel.dataset.phoneMode==='general';profilePage.classList.toggle('nx-status',isNexus);profilePage.classList.toggle('np-v08',!isNexus);const clock=profilePage.querySelector('.nx-profile-clock');if(clock)clock.hidden=!isNexus;}
 
-    device.dataset.phoneMode=panel.dataset.phoneMode;ncFeatureIndexRefresh();if(wasMode!==panel.dataset.phoneMode&&panel.dataset.phoneMode==="mercenary"&&overlay&&!overlay.hidden)ncFeatureIndexAutoOpen();ncFeatureIndexSchedulePaint();
+    device.dataset.phoneMode=panel.dataset.phoneMode;ncFeatureIndexRefresh();ncFeatureIndexSchedulePaint();
     const atlasPortal=root.getElementById('nc-map-overlay');if(atlasPortal)atlasPortal.dataset.phoneMode=panel.dataset.phoneMode;
     if(launcher){
       launcher.dataset.phoneMode=panel.dataset.phoneMode;
@@ -3069,7 +3139,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     const corporate=mode==='arasaka';
     const safeText=(label,fn)=>{try{const text=fn();return typeof text==='string'?text:'';}catch(error){console.warn('[NC-NET] '+label+' 提示词暂未生成',error);return '';}};
     const safeMessages=()=>messages||storyMessages();
-    const cityGuideText=NC_CITY_GUIDE_AI+'\n'+NC_TECH_GUIDE_AI;
+    const cityGuideText=NC_CITY_GUIDE_AI+'\n'+NC_TECH_GUIDE_AI+'\n'+NC_AI_GUIDE_AI;
     const economyText=NC_ECONOMY_GUIDE_AI;
     const placeText=safeText('地图',()=>atlasBuildStoryPrompt(scope?state.location:''));
     const characterText=safeText('固定男主人设',()=>maleCharacterPrompt(scope?messages:[]));
@@ -5459,6 +5529,7 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
   }
   // Only link keywords that have existing explanations in WORLD_ARCHIVE_INDEX.
   const MALE_LORE_LINKS=[{"key":"荒坂高管专供微型神经处理器","chapter":"赛博义体","focus":"微型神经处理器"},{"key":"非法改装军用级斯安威斯坦","chapter":"赛博义体","focus":"斯安威斯坦"},{"key":"周氏定制神经反射增强器","chapter":"赛博义体","focus":"神经反射增强器"},{"key":"荒坂定制微型神经处理器","chapter":"赛博义体","focus":"微型神经处理器"},{"key":"定制无痕“猞猁爪”","chapter":"赛博义体","focus":"定制无痕猞猁爪"},{"key":"双臂内嵌液压稳定器","chapter":"赛博义体","focus":"液压稳定器"},{"key":"高带宽加固神经插槽","chapter":"赛博义体","focus":"高带宽加固神经插槽"},{"key":"克伦齐科夫反射系统","chapter":"赛博义体","focus":"克伦齐科夫"},{"key":"非法改装合成音模块","chapter":"赛博义体","focus":"合成音模块"},{"key":"高端微型神经处理器","chapter":"赛博义体","focus":"微型神经处理器"},{"key":"义体品质与定制技术","chapter":"赛博义体","focus":"义体品质与定制技术"},{"key":"反侦察型自我ICE","chapter":"赛博义体","focus":"反侦察型自我ICE"},{"key":"生物工程与基因医疗","chapter":"赛博义体","focus":"生物工程与基因医疗"},{"key":"动态视觉增强接口","chapter":"赛博义体","focus":"动态视觉增强接口"},{"key":"并行神经协处理器","chapter":"赛博义体","focus":"并行神经协处理器"},{"key":"反制型自我ICE","chapter":"赛博义体","focus":"反制型自我ICE"},{"key":"周氏军用导航芯片","chapter":"赛博义体","focus":"周氏军用导航芯片"},{"key":"绝密级自我ICE","chapter":"赛博义体","focus":"绝密级自我ICE"},{"key":"Self-ICE","chapter":"赛博义体","focus":"自我ICE"},{"key":"NetWatch","chapter":"执法机构","focus":"网络监察 (NetWatch)"},{"key":"智多星神经处理器","chapter":"赛博义体","focus":"智多星"},{"key":"应急生命维持系统","chapter":"赛博义体","focus":"应急生命维持系统"},{"key":"军用级自我ICE","chapter":"赛博义体","focus":"军用级自我ICE"},{"key":"皮下加密存储芯片","chapter":"赛博义体","focus":"皮下加密存储芯片"},{"key":"前庭平衡调节器","chapter":"赛博义体","focus":"前庭平衡调节器"},{"key":"微型神经处理器","chapter":"赛博义体","focus":"微型神经处理器"},{"key":"神经反射增强器","chapter":"赛博义体","focus":"神经反射增强器"},{"key":"定制无痕猞猁爪","chapter":"赛博义体","focus":"定制无痕猞猁爪"},{"key":"军用级导航芯片","chapter":"赛博义体","focus":"周氏军用导航芯片"},{"key":"无痕“猞猁爪”","chapter":"赛博义体","focus":"定制无痕猞猁爪"},{"key":"军用级无痕义体","chapter":"赛博义体","focus":"军用级无痕义体"},{"key":"军用级皮下装甲","chapter":"赛博义体","focus":"军用级皮下装甲"},{"key":"再生与延寿医疗","chapter":"赛博义体","focus":"再生与延寿医疗"},{"key":"神经缓存模块","chapter":"赛博义体","focus":"神经缓存模块"},{"key":"液冷循环系统","chapter":"赛博义体","focus":"液冷循环系统"},{"key":"义体储能模块","chapter":"赛博义体","focus":"义体储能模块"},{"key":"微型光学接口","chapter":"赛博义体","focus":"微型光学接口"},{"key":"柔性皮下装甲","chapter":"赛博义体","focus":"柔性皮下装甲"},{"key":"应急医疗义体","chapter":"赛博义体","focus":"应急医疗义体"},{"key":"神经导航芯片","chapter":"赛博义体","focus":"神经导航芯片"},{"key":"生物工程强化","chapter":"赛博义体","focus":"生物工程强化"},{"key":"同步共感芯片","chapter":"赛博义体","focus":"同步共感芯片"},{"key":"射弹发射系统","chapter":"赛博义体","focus":"射弹发射系统"},{"key":"MaxTac","chapter":"执法机构","focus":"暴恐机动队 (MaxTac)"},{"key":"荒坂学院","chapter":"企业势力","focus":"荒坂 (Arasaka)"},{"key":"信号扫描义眼","chapter":"赛博义体","focus":"信号扫描义眼"},{"key":"血液过滤系统","chapter":"赛博义体","focus":"血液过滤系统"},{"key":"周氏定制义体","chapter":"赛博义体","focus":"周氏定制义体"},{"key":"义体散热系统","chapter":"赛博义体","focus":"义体散热系统"},{"key":"听觉增强义体","chapter":"赛博义体","focus":"听觉增强义体"},{"key":"神经运动强化","chapter":"赛博义体","focus":"神经运动强化"},{"key":"感官过滤器","chapter":"赛博义体","focus":"感官过滤器"},{"key":"电磁屏蔽层","chapter":"赛博义体","focus":"电磁屏蔽层"},{"key":"痛觉编辑器","chapter":"赛博义体","focus":"痛觉编辑"},{"key":"自我ICE","chapter":"赛博义体","focus":"自我ICE"},{"key":"合成音模块","chapter":"赛博义体","focus":"合成音模块"},{"key":"液压稳定器","chapter":"赛博义体","focus":"液压稳定器"},{"key":"抗衰老疗法","chapter":"赛博义体","focus":"抗衰老疗法"},{"key":"岐路司义眼","chapter":"赛博义体","focus":"岐路司光学"},{"key":"歧路司义眼","chapter":"赛博义体","focus":"岐路司光学"},{"key":"网络接入仓","chapter":"赛博义体","focus":"网络接入仓"},{"key":"斯安威斯坦","chapter":"赛博义体","focus":"斯安威斯坦"},{"key":"大猩猩手臂","chapter":"赛博义体","focus":"大猩猩手臂"},{"key":"克伦齐科夫","chapter":"赛博义体","focus":"克伦齐科夫"},{"key":"突触加速器","chapter":"赛博义体","focus":"突触加速器"},{"key":"摩根·黑手","chapter":"传奇人物","focus":"摩根·黑手"},{"key":"暴恐机动队","chapter":"执法机构","focus":"暴恐机动队 (MaxTac)"},{"key":"赛博精神病","chapter":"城市综合指南","focus":"赛博精神病"},{"key":"免疫抑制剂","chapter":"科技与义体","focus":"义体排异"},{"key":"生物合成泵","chapter":"赛博义体","focus":"生物合成泵"},{"key":"仿生机械臂","chapter":"赛博义体","focus":"仿生机械臂"},{"key":"钛合金骨骼","chapter":"赛博义体","focus":"钛合金骨骼"},{"key":"性爱植入物","chapter":"赛博义体","focus":"性爱植入物"},{"key":"岐路司光学","chapter":"赛博义体","focus":"岐路司光学"},{"key":"神经处理器","chapter":"赛博义体","focus":"神经处理器"},{"key":"基因医疗","chapter":"赛博义体","focus":"基因医疗"},{"key":"再生医学","chapter":"赛博义体","focus":"再生医学"},{"key":"皮下装甲","chapter":"赛博义体","focus":"皮下装甲"},{"key":"单分子线","chapter":"赛博义体","focus":"单分子线"},{"key":"痛觉编辑","chapter":"赛博义体","focus":"痛觉编辑"},{"key":"皮下护甲","chapter":"赛博义体","focus":"皮下装甲"},{"key":"光学迷彩","chapter":"赛博义体","focus":"光学迷彩"},{"key":"二型心脏","chapter":"赛博义体","focus":"二型心脏"},{"key":"第二心脏","chapter":"赛博义体","focus":"二型心脏"},{"key":"生物监测","chapter":"赛博义体","focus":"生物监测"},{"key":"智能连接","chapter":"赛博义体","focus":"智能连接"},{"key":"强化肌腱","chapter":"赛博义体","focus":"强化肌腱"},{"key":"个人接口","chapter":"赛博义体","focus":"个人接口"},{"key":"利兹先生","chapter":"赛博义体","focus":"性爱植入物"},{"key":"午夜女士","chapter":"赛博义体","focus":"性爱植入物"},{"key":"摩根黑手","chapter":"传奇人物","focus":"摩根·黑手"},{"key":"周氏技术","chapter":"企业势力","focus":"周氏技术"},{"key":"森云制药","chapter":"企业势力","focus":"森云制药"},{"key":"桑氏财阀","chapter":"企业势力","focus":"桑氏财阀"},{"key":"生物技术","chapter":"企业势力","focus":"生物技术 (Biotechnica)"},{"key":"军用科技","chapter":"企业势力","focus":"军用科技 (Militech)"},{"key":"创伤小组","chapter":"企业势力","focus":"创伤小组 (Trauma Team)"},{"key":"泽塔科技","chapter":"企业势力","focus":"泽塔科技"},{"key":"沛卓石化","chapter":"企业势力","focus":"沛卓石化"},{"key":"网络监察","chapter":"执法机构","focus":"网络监察 (NetWatch)"},{"key":"NCPD","chapter":"执法机构","focus":"NCPD (Night City Police Department)"},{"key":"瓦伦蒂诺","chapter":"帮派势力","focus":"瓦伦蒂诺帮"},{"key":"义体医生","chapter":"城市综合指南","focus":"义体医生/技工"},{"key":"义体黑医","chapter":"城市综合指南","focus":"义体医生/技工"},{"key":"网络车手","chapter":"城市综合指南","focus":"网络车手"},{"key":"合成蛋白","chapter":"夜之城生活","focus":"饮食:"},{"key":"义体排异","chapter":"科技与义体","focus":"义体排异"},{"key":"脑机接口","chapter":"科技与义体","focus":"深度连接"},{"key":"神经链接","chapter":"科技与义体","focus":"深度连接"},{"key":"神经连接","chapter":"科技与义体","focus":"深度连接"},{"key":"散热格栅","chapter":"赛博义体","focus":"散热格栅"},{"key":"战术义眼","chapter":"赛博义体","focus":"战术义眼"},{"key":"光学义体","chapter":"赛博义体","focus":"光学义体"},{"key":"人工肺","chapter":"赛博义体","focus":"人工肺"},{"key":"智多星","chapter":"赛博义体","focus":"智多星"},{"key":"螳螂刀","chapter":"赛博义体","focus":"螳螂刀"},{"key":"猞猁爪","chapter":"赛博义体","focus":"猞猁爪"},{"key":"岐路司","chapter":"企业势力","focus":"岐路司光学"},{"key":"德拉曼","chapter":"企业势力","focus":"德拉曼"},{"key":"莫克斯","chapter":"帮派势力","focus":"莫克斯"},{"key":"漩涡帮","chapter":"帮派势力","focus":"漩涡帮"},{"key":"巫毒帮","chapter":"帮派势力","focus":"巫毒帮"},{"key":"虎爪帮","chapter":"帮派势力","focus":"虎爪帮"},{"key":"六街帮","chapter":"帮派势力","focus":"六街帮"},{"key":"动物帮","chapter":"帮派势力","focus":"动物帮"},{"key":"幽冥犬","chapter":"帮派势力","focus":"幽冥犬"},{"key":"清道夫","chapter":"帮派势力","focus":"清道夫"},{"key":"黑后帮","chapter":"帮派势力","focus":"黑后帮"},{"key":"中间人","chapter":"城市综合指南","focus":"中间人"},{"key":"流浪者","chapter":"城市综合指南","focus":"流浪者"},{"key":"雇佣兵","chapter":"城市综合指南","focus":"雇佣兵/边缘人"},{"key":"公司狗","chapter":"城市综合指南","focus":"公司狗"},{"key":"浮空车","chapter":"夜之城生活","focus":"交通:"},{"key":"义体化","chapter":"科技与义体","focus":"义体化社会"},{"key":"蝉翼","chapter":"赛博义体","focus":"蝉翼"},{"key":"狂暴","chapter":"赛博义体","focus":"狂暴"},{"key":"康陶","chapter":"企业势力","focus":"康陶 (Kang Tao)"},{"key":"荒坂","chapter":"企业势力","focus":"荒坂 (Arasaka)"},{"key":"魏氏","chapter":"企业势力","focus":"魏氏作为"},{"key":"警探","chapter":"执法机构","focus":"NCPD (Night City Police Department)"},{"key":"布佐","chapter":"帮派势力","focus":"布佐"},{"key":"独狼","chapter":"城市综合指南","focus":"独狼"},{"key":"性偶","chapter":"城市综合指南","focus":"性偶："},{"key":"黑墙","chapter":"执法机构","focus":"网络监察 (NetWatch)"},{"key":"神舆","chapter":"企业势力","focus":"荒坂 (Arasaka)"},{"key":"超梦","chapter":"夜之城生活","focus":"娱乐:"},{"key":"BD","chapter":"夜之城生活","focus":"娱乐:"},{"key":"真肉","chapter":"夜之城生活","focus":"天然和牛"},{"key":"AV","chapter":"夜之城生活","focus":"交通:"},{"key":"义体","chapter":"科技与义体","focus":"义体化社会"},{"key":"超频","chapter":"科技与义体","focus":"物理代价"},{"key":"血泵","chapter":"赛博义体","focus":"血泵"}];
+  for(const a of NC_AI_ARCHIVE)for(const key of [a[0],a[1]])MALE_LORE_LINKS.push({key,chapter:'人工智能',focus:a[1]});
   const MALE_LORE_LINK_MAP=new Map(MALE_LORE_LINKS.map(x=>[x.key,x]));
   const MALE_LORE_PATTERN=new RegExp(MALE_LORE_LINKS.map(x=>x.key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi');
   let worldReturnToMaleState=null;
@@ -5586,6 +5657,34 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     const page=root?.getElementById('nc-male-archive');
     return !!(maleVisible&&maleCurrent===id&&page&&!page.hidden&&overlay&&!overlay.hidden&&panel&&!panel.classList.contains('minimized'));
   }
+  let ncAffinityEditContext=null;
+  function ncAffinityCloseEditor(){
+    ncAffinityEditContext=null;
+    const form=root?.getElementById('nmp-affinity-editor');if(form)form.hidden=true;
+  }
+  function ncAffinityBindEditor(){
+    const card=root.getElementById('nmp-affinity-card'),label=card.querySelector('span');
+    const button=doc.createElement('button');button.type='button';button.id='nmp-affinity-edit';button.textContent='✎';button.title='编辑好感度';button.setAttribute('aria-label','编辑好感度');label.append(' ',button);
+    const form=doc.createElement('form');form.id='nmp-affinity-editor';form.hidden=true;
+    form.innerHTML='<label for="nmp-affinity-input">目标好感度（-100～100）</label><div class="nc-aff-edit-row"><input id="nmp-affinity-input" type="number" min="-100" max="100" step="0.000001" required><button type="submit">确认</button><button type="button" data-aff-cancel>取消</button></div><p role="status"></p>';
+    card.append(form);
+    const input=form.querySelector('input'),status=form.querySelector('p');
+    on(button,'click',()=>{
+      if(!form.hidden){ncAffinityCloseEditor();return;}
+      if(!ncAffinityDataScope()||!ncPersonEnabled(maleCurrent))return;
+      ncAffinityEditContext={id:maleCurrent,scope:ncAffinityDataScope()};
+      input.value=String(ncAffinityGet(maleCurrent)?.total??0);status.textContent='';form.hidden=false;input.focus();input.select();
+    });
+    on(form.querySelector('[data-aff-cancel]'),'click',ncAffinityCloseEditor);
+    on(form,'submit',e=>{
+      e.preventDefault();e.stopPropagation();
+      const ctx=ncAffinityEditContext;
+      if(!ctx||ctx.id!==maleCurrent||ctx.scope!==ncAffinityDataScope()){ncAffinityCloseEditor();return;}
+      if(!form.reportValidity())return;
+      try{ncAffinitySetManual(ctx.id,input.valueAsNumber,ctx.scope);ncAffinityCloseEditor();}
+      catch(error){status.textContent=String(error.message||error);}
+    });
+  }
   function maleRender(){
     if(!root)return;
     const npc=FIXED_NPC_CONTACTS.find(x=>x.id===maleCurrent)||FIXED_NPC_CONTACTS[0];
@@ -5603,9 +5702,10 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     for(let el=index.nextElementSibling;el;el=el.nextElementSibling){if(el.id==='nc-person-locked-note')continue;if(locked){if(!Object.hasOwn(el.dataset,'ncAccessDisplay'))el.dataset.ncAccessDisplay=el.style.display;el.style.display='none';}else if(Object.hasOwn(el.dataset,'ncAccessDisplay')){el.style.display=el.dataset.ncAccessDisplay;delete el.dataset.ncAccessDisplay;}}
     let lockedNote=root.getElementById('nc-person-locked-note');if(!lockedNote){lockedNote=doc.createElement('div');lockedNote.id='nc-person-locked-note';lockedNote.style.padding='16px';index.parentNode.insertBefore(lockedNote,index.nextSibling);}
     lockedNote.style.display=locked?'block':'none';lockedNote.textContent=locked?npc.title+' · 人物提示词已关闭，请在系统设置解锁。':'';
-    if(locked){ncCorpMaleTabPaint();ncCorpMaleNoticePaint();return;}
+    if(locked){ncAffinityCloseEditor();ncCorpMaleTabPaint();ncCorpMaleNoticePaint();return;}
     const put=(id,value)=>{const el=root.getElementById(id);if(el)el.textContent=String(value??'');};
     put('nmp-name',npc.title);put('nmp-id','NC-OS // '+npc.id.toUpperCase());
+    if(ncAffinityEditContext&&(ncAffinityEditContext.id!==npc.id||ncAffinityEditContext.scope!==ncAffinityDataScope()))ncAffinityCloseEditor();
     const affinity=ncAffinityGet(npc.id);
     // Show the total indefinitely, but delta/reason for ONE actual reply round.
     const thisRoundChange=ncAffinityCurrentRoundChange(npc.id);
@@ -5652,13 +5752,14 @@ T8 灰尘：A临时耗材（外包与危险作业，1200–2500）、B无名耗�
     if(show&&commsVisible)toggleComms(false);
     if(show&&profileVisible)toggleProfile(false);
     maleVisible=!!show;
-    if(!maleVisible){ncMaleLoreClose(false);ncCorpMaleNoticeOpen(false);const pagePicker=root?.getElementById('nc-male-archive');pagePicker?.classList.remove('nmp-corp-picker-open');}
+    if(!maleVisible){ncAffinityCloseEditor();ncMaleLoreClose(false);ncCorpMaleNoticeOpen(false);const pagePicker=root?.getElementById('nc-male-archive');pagePicker?.classList.remove('nmp-corp-picker-open');}
     const page=root&&root.getElementById('nc-male-archive'),app=root&&root.querySelector('.device>.app');
     if(!page||!app)return;
     page.hidden=!maleVisible;app.style.visibility=maleVisible?'hidden':'';
     if(maleVisible){maleRender();root.getElementById('nmp-scroll').scrollTop=0;}
   }
   function bindMaleUI(){
+    ncAffinityBindEditor();
     const corpPage=root.getElementById('nc-male-archive');
     on(root.getElementById('nmp-corp-picker-btn'),'click',()=>{
       const open=corpPage.classList.toggle('nmp-corp-picker-open');
@@ -6990,7 +7091,7 @@ function commsStoryPrompt(){
     if(!update||!ncAffinityValidNumber(update.delta,-3,3)||!update.delta)
       throw Error('AI 返回的好感变化无效，本轮回复未保存');
     // Only the script calculates the final value; model sees no baseline.
-    const derivedTotal=ncAffinityRound(Math.max(-100,Math.min(100,current.total+update.delta)));
+    const derivedTotal=ncAffinityApplyDelta(current.total,update.delta);
     const effectiveDelta=ncAffinityRound(derivedTotal-current.total);
     if(!effectiveDelta||(update.total!==undefined&&Math.abs(update.total-derivedTotal)>0.000001))
       throw Error('好感变化超出允许范围或与已有历史冲突，本轮回复未保存');
@@ -7297,7 +7398,7 @@ function commsStoryPrompt(){
            !ncAffinityValidNumber(affinityBaseline,-100,100))
           throw Error('本次通讯的好感基准尚未确认，暂不能保存好感变更');
         if(affinityPersonId&&parsedReply.affinity_update&&
-           ncAffinityRound(Math.max(-100,Math.min(100,affinityBaseline+parsedReply.affinity_update.delta)))!==affinityBaseline){
+           ncAffinityApplyDelta(affinityBaseline,parsedReply.affinity_update.delta)!==affinityBaseline){
           cmCommitReplyWithAffinity(affinityPersonId,parsedReply.affinity_update,affinityBaseline,batchId);
         }else{
           if(!saveComms())throw Error('回复保存失败，原消息仍保持待回复');
@@ -7455,7 +7556,8 @@ function commsStoryPrompt(){
     {sources:['武器系统'],title:'武器系统',summary:'枪械分类 · 品牌型号 · 武器价格',code:'WEAPONS'},
     {sources:['赛博义体','义体医生：诊疗与手术费用'],title:'赛博义体',summary:'植入物 · 义体维护 · 手术收费',code:'CYBERWARE PLUS'},
     {sources:['黑客技能'],title:'黑客技能',summary:'快速破解 · 控制 · 攻击程序',code:'QUICKHACKS'},
-    {sources:['载具经济'],title:'载具经济',summary:'街头载具 · 豪车 · 浮空车',code:'VEHICLES'}
+    {sources:['载具经济'],title:'载具经济',summary:'街头载具 · 豪车 · 浮空车',code:'VEHICLES'},
+    {sources:[],title:'人工智能',summary:'民用助手 · 商业服务 · 交互人格',code:'ARTIFICIAL INTELLIGENCE'}
   ];
   let worldChapterNodes=[];
   function worldChapterMeta(sourceTitle){
@@ -7627,6 +7729,53 @@ function commsStoryPrompt(){
       body.appendChild(block);
     }
     fees.appendChild(body);
+  }
+  function ncAiArchiveRender(section){
+    const el=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
+    const wrap=el('div','nc-ai-catalog');wrap.id='nc-ai-catalog';
+    const search=el('input','nc-ai-search');search.type='search';search.placeholder='搜索名称、功能或性格';search.setAttribute('aria-label','搜索人工智能');
+    const tabs=el('div','nc-ai-tabs'), list=el('div','nc-ai-list'),detail=el('div','nc-ai-detail');detail.hidden=true;
+    const icons=['M4 16v-5l2-5h12l2 5v5M4 11h16M6 16v2m12-2v2M7 14h2m6 0h2','M5 7h13v6a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5zM18 8h2a2 2 0 0 1 0 4h-2M4 20h16','M12 3v4m0 10v4M3 12h4m10 0h4M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8','M12 3l8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6zM8 12l3 3 5-6','M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','M3 10l9-7 9 7M5 9v11h14V9M10 20v-7h4v7','M4 7h16v13H4zM8 7V4h8v3M4 12h16M10 12v2h4v-2','M3 12h4l2-5 3 10 3-7 2 2h4','M3 3l18 8-8 2-2 8z','M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6'];
+    const icon=a=>{
+      const node=el('span','nc-ai-glyph'),svg=doc.createElementNS('http://www.w3.org/2000/svg','svg'),path=doc.createElementNS('http://www.w3.org/2000/svg','path');
+      svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','24');svg.setAttribute('height','24');svg.setAttribute('aria-hidden','true');
+      for(const [k,v] of Object.entries({d:icons[NC_AI_ARCHIVE.indexOf(a)],fill:'none',stroke:'currentColor','stroke-width':'1.5','stroke-linecap':'round','stroke-linejoin':'round'}))path.setAttribute(k,v);
+      svg.append(path);node.append(svg);return node;
+    };
+    let filter='全部';
+    const buttons=['全部','原作','本卡扩展'].map(name=>{const b=el('button','',name);b.type='button';b.addEventListener('click',()=>{filter=name;render();});tabs.append(b);return b;});
+    function render(){
+      detail.hidden=true;list.hidden=false;search.hidden=false;tabs.hidden=false;
+      buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.textContent===filter)));
+      list.replaceChildren();
+      const q=search.value.trim().toLowerCase();let count=0;
+      for(const group of ['原作','本卡扩展']){
+        if(filter!=='全部'&&filter!==group)continue;
+        const rows=NC_AI_ARCHIVE.filter(a=>a[4]===group&&a.slice(0,9).join(' ').toLowerCase().includes(q));
+        if(!rows.length)continue;
+        list.append(el('h4','nc-ai-group',group==='原作'?'原作收录':'商业智能助手 · 本卡扩展'));
+        for(const a of rows){
+          const b=el('button','nc-ai-entry');b.type='button';b.dataset.aiName=a[1];
+          const glyph=icon(a),copy=el('span','nc-ai-entry-copy');
+          copy.append(el('strong','',a[0]+' · '+a[1]),el('small','',a[2]));
+          b.append(glyph,copy,el('span','nc-ai-chevron','›'));b.addEventListener('click',()=>open(a));list.append(b);count++;
+        }
+      }
+      if(!count)list.append(el('p','ncw-paragraph','未找到匹配词条。'));
+    }
+    function open(a){
+      list.hidden=true;search.hidden=true;tabs.hidden=true;detail.hidden=false;detail.replaceChildren();
+      const back=el('button','nc-ai-back','‹ 返回人工智能列表');back.type='button';back.addEventListener('click',render);
+      const head=el('div','nc-ai-detail-head');head.append(icon(a),el('h4','',a[0]+' · '+a[1]),el('p','',a[2]+' / '+a[4]));
+      detail.append(back,head);
+      for(const [label,value] of [['产品介绍',a[5]],['交互人格',a[6]],['智能与权限',a[7]+(a[4]==='本卡扩展'?' 默认不具备真正自主意识。':'')],['原创交互示例',a[8]]]){
+        if(!value)continue;const card=el('article','nc-ai-field');card.append(el('strong','',label),el('p','',value));detail.append(card);
+      }
+      const scroller=root.getElementById('ncw-scroll');if(scroller)scroller.scrollTop=0;
+    }
+    search.addEventListener('input',render);wrap.append(search,tabs,list,detail);section.append(wrap);render();
+    wrap.ncAiShowList=render;
+    wrap.ncAiOpen=name=>{const a=NC_AI_ARCHIVE.find(a=>a[0]===name||a[1].toLowerCase()===String(name).toLowerCase());if(a)open(a);};
   }
   function worldRender(){
     const documentBox=root.getElementById('ncw-document');
@@ -7909,6 +8058,7 @@ function commsStoryPrompt(){
       }
     }
     ncCyberwareRender(ensureChapter(WORLD_ARCHIVE_INDEX.find(v=>v.title==='赛博义体')));
+    ncAiArchiveRender(ensureChapter(WORLD_ARCHIVE_INDEX.find(v=>v.title==='人工智能')));
     // Render standalone archive data, without touching shared lore/prompt text.
     const legendSection=ensureChapter(WORLD_ARCHIVE_INDEX.find(v=>v.code==='LEGENDS'));
     if(legendSection){
@@ -8013,7 +8163,8 @@ function commsStoryPrompt(){
     worldRender();
     const single=Object.prototype.hasOwnProperty.call(NC_MALE_LORE_SINGLE_OVERRIDES,link.key)?NC_MALE_LORE_SINGLE_OVERRIDES[link.key]:null;
     const cyber=link.chapter==='赛博义体'?ncCyberwareFind(link.focus):null;
-    const texts=single?[single]:cyber?[cyber]:ncMaleLoreEntry(root.getElementById('ncw-chapter-'+(chapter+1)),link.focus);
+    const ai=link.chapter==='人工智能'?NC_AI_ARCHIVE.find(a=>a[1]===link.focus):null;
+    const texts=ai?[ai[2]+' / '+ai[4],ai[5],ai[6],ai[7],...(ai[8]?[ai[8]]:[])]:single?[single]:cyber?[cyber]:ncMaleLoreEntry(root.getElementById('ncw-chapter-'+(chapter+1)),link.focus);
     const page=root.getElementById('nc-male-archive');if(!page)return;
     if(!ncMaleLoreModal){
       const el=doc.createElement('div');el.className='nmp-lore-modal';el.hidden=true;
@@ -8034,6 +8185,14 @@ function commsStoryPrompt(){
     ncMaleLoreModal.querySelector('#nmp-lore-title').textContent=link.key;
     const content=ncMaleLoreModal.querySelector('.nmp-lore-body');content.replaceChildren();
     for(const text of texts||['当前档案未找到对应介绍。']){const p=doc.createElement('p');p.textContent=text;content.appendChild(p);}
+    if(ai){
+      const open=doc.createElement('button');open.type='button';open.className='nc-ai-lore-open';open.textContent='打开完整百科词条 ↗';
+      open.addEventListener('click',()=>{
+        worldReturnToMaleState={maleId:maleCurrent,scrollTop:root.getElementById('nmp-scroll')?.scrollTop||0};
+        ncMaleLoreClose(false);worldToggle(true,'personnel-link');worldOpenChapter('ncw-chapter-'+(chapter+1),ai[1]);ncCorpNavRefresh();
+      });
+      content.append(open);
+    }
     ncMaleLoreModal.hidden=false;content.scrollTop=0;ncMaleLoreModal.querySelector('.nmp-lore-x').focus({preventScroll:true});
   }
   function worldReturnToMale(){
@@ -8086,7 +8245,9 @@ function commsStoryPrompt(){
     if(prev)prev.disabled=index<=0;
     if(next)next.disabled=index>=WORLD_ARCHIVE_INDEX.length-1;
     scroller.scrollTop=0;
-    if(focusText)worldFocusKnownText(target,focusText);
+    if(meta?.title==='人工智能'){
+      const catalog=target.querySelector('#nc-ai-catalog');if(focusText)catalog?.ncAiOpen(focusText);else catalog?.ncAiShowList();
+    }else if(focusText)worldFocusKnownText(target,focusText);
   }
   function worldToggle(show,via){
     if((typeof show!=='undefined'?show:on)&&jobsVisible)toggleJobs(false);
@@ -9624,6 +9785,7 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
     const mediaStyle=doc.createElement('style');mediaStyle.textContent="\n#nc-panel .ncc-media-menu[hidden]{display:none!important}\n#nc-panel .ncc-media-menu{display:flex;gap:6px;padding:3px 0 7px;flex:0 0 auto}\n#nc-panel .ncc-media-menu button,#nc-panel .ncc-media-toggle{font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:5px;padding:6px 9px;cursor:pointer;flex:none;opacity:.86}\n#nc-panel .ncc-media-toggle{align-self:stretch;min-width:34px;padding:0 5px;font-size:12px;white-space:nowrap}\n#nc-panel .ncc-media-menu button:hover,#nc-panel .ncc-media-toggle:hover{opacity:1}\n#nc-panel .ncc-compose-row .ncc-message-input{min-width:0;flex:1}\n#nc-panel .ncc-media-bubble{min-width:0;width:min(230px,100%);box-sizing:border-box;text-align:left;white-space:normal}\n#nc-panel .ncc-media-summary{display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;min-width:0}\n#nc-panel .ncc-media-summary::-webkit-details-marker{display:none}\n#nc-panel .ncc-media-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border:1px solid currentColor;border-radius:7px;font-size:20px;opacity:.85}\n#nc-panel .ncc-media-summary-body{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px}\n#nc-panel .ncc-media-summary-body strong{font-size:12px;line-height:1.3}\n#nc-panel .ncc-media-summary-body small,#nc-panel .ncc-media-content small{font-size:9px;opacity:.72;letter-spacing:.04em}\n#nc-panel .ncc-media-wave{display:flex;align-items:center;height:20px;gap:3px;overflow:hidden;opacity:.75}\n#nc-panel .ncc-media-wave i{display:block;width:2px;flex:none;border-radius:2px;background:currentColor}\n#nc-panel .ncc-media-chevron{flex:none;font-size:14px;opacity:.7}\n#nc-panel .ncc-media-details[open] .ncc-media-chevron{transform:rotate(180deg)}\n#nc-panel .ncc-media-content{margin-top:10px;padding-top:8px;border-top:1px solid color-mix(in srgb,currentColor 25%,transparent);font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}\n#nc-panel .ncc-media-content small{display:block;margin-bottom:4px}\n#nc-panel[data-phone-mode=\"general\"] .ncc-media-menu button,#nc-panel[data-phone-mode=\"general\"] .ncc-media-toggle,#nc-panel[data-phone-mode=\"general\"] .ncc-media-icon{border-color:var(--nx-border);background:var(--nx-card);color:var(--ncp-accent);border-radius:9px}\n\n/* Attachment composer: three explicit columns; preserve existing event handlers. */\n#nc-panel .nc-comms .ncc-compose-row{display:grid!important;grid-template-columns:40px minmax(0,1fr) 62px!important;grid-template-rows:auto!important;gap:7px!important;align-items:stretch!important;min-width:0;}\n#nc-panel.nc-short .nc-comms .ncc-compose-row,#nc-panel.nc-compact .nc-comms .ncc-compose-row{grid-template-columns:36px minmax(0,1fr) 54px!important;gap:5px!important;}\n#nc-panel .nc-comms .ncc-compose-row>#ncc-media-toggle,#nc-panel .nc-comms .ncc-compose-row>#ncc-input,#nc-panel .nc-comms .ncc-compose-row>#ncc-send{box-sizing:border-box!important;min-width:0!important;width:100%!important;max-width:100%!important;margin:0!important;grid-row:1!important;}\n#nc-panel .nc-comms .ncc-compose-row>#ncc-media-toggle{grid-column:1!important;display:grid!important;place-items:center;padding:0!important;font-size:15px!important;line-height:1!important;white-space:nowrap;}\n#nc-panel .nc-comms .ncc-compose-row>#ncc-input{grid-column:2!important;display:block!important;height:48px!important;min-height:48px!important;max-height:48px!important;resize:none!important;padding:8px 10px!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin;scrollbar-color:var(--ncc-in-border,#547185) transparent;}\n#nc-panel .nc-comms .ncc-compose-row>#ncc-send{grid-column:3!important;display:grid!important;place-items:center;min-height:0!important;height:auto!important;padding:0 3px!important;font-size:12px!important;white-space:nowrap;}\n#nc-panel.nc-short .nc-comms .ncc-compose-row>#ncc-input,#nc-panel.nc-compact .nc-comms .ncc-compose-row>#ncc-input{height:43px!important;min-height:43px!important;max-height:43px!important;padding:6px 8px!important;}\n#nc-panel .nc-comms .ncc-media-menu:not([hidden]){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0 0 3px;}\n#nc-panel .nc-comms .ncc-media-menu button{min-width:0!important;padding:7px 3px!important;text-align:center;white-space:nowrap;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose{padding:10px 12px 9px!important;gap:7px!important;background:var(--ncp-bg)!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose:before{display:none!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose-row>#ncc-media-toggle{border-radius:10px!important;background:var(--nx-card)!important;border:1px solid var(--nx-border)!important;color:var(--ncp-accent)!important;opacity:1;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose-row>#ncc-media-toggle[aria-expanded=\"true\"]{border-color:var(--ncp-accent)!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose-row>#ncc-input{border-radius:10px!important;background:var(--nx-card)!important;border:1px solid var(--nx-border)!important;color:var(--ncp-fg)!important;scrollbar-color:var(--ncp-muted) transparent;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose-row>#ncc-send{clip-path:none!important;border-radius:10px!important;border:1px solid var(--nx-border)!important;background:var(--ncp-accent)!important;color:var(--ncp-bg)!important;box-shadow:none!important;letter-spacing:0!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-trigger{clip-path:none!important;border-radius:9px!important;border:1px solid var(--nx-border)!important;min-height:34px!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-reply-controls{gap:7px!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-reply-status{flex:none;font-size:8px!important;}\n#nc-panel[data-phone-mode=\"general\"][data-personal-theme] .nc-comms .ncc-compose-note{font-size:9px!important;}\n";root.appendChild(mediaStyle);
     const financeStyle=doc.createElement('style');financeStyle.textContent=`#nc-panel .ncc-media-menu{flex-wrap:wrap}#nc-panel .ncc-media-menu button[hidden]{display:none!important}#nc-panel .ncc-finance-card{display:flex;flex-direction:column;gap:5px;box-sizing:border-box;width:100%;min-width:0;max-width:100%;padding:10px 12px;border-radius:9px;border:1px solid currentColor}#nc-panel .nc-comms .ncc-msg.ncc-finance-row{width:min(82%,300px);max-width:82%}#nc-panel .nc-comms .ncc-finance-row .ncc-finance-card{width:100%;max-width:100%}#nc-panel .ncc-finance-label{font-size:11px;opacity:.85}#nc-panel .ncc-finance-amount{font-size:23px;line-height:1.2;font-variant-numeric:tabular-nums}#nc-panel .ncc-finance-status{border-top:1px solid currentColor;padding-top:7px;opacity:.7;font-size:10px}#nc-panel .ncc-finance-note{overflow-wrap:anywhere}#nc-panel .ncc-finance-actions{display:flex;gap:6px}#nc-panel .ncc-finance-actions button{flex:1;border:1px solid currentColor;border-radius:5px;background:transparent;color:inherit;padding:6px 4px;min-width:0;white-space:nowrap;font:inherit;font-size:12px}#nc-panel .ncc-finance-actions button:last-child{background:var(--ncp-accent,var(--red));color:var(--ncp-bg,#101721);border-color:transparent}`;root.appendChild(financeStyle);
     const ncCatalogMapFixStyle=doc.createElement('style');ncCatalogMapFixStyle.textContent="\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog .ncw-item:before{content:none!important;display:none!important}\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog details.ncw-item{margin:0 0 6px!important;padding:5px 10px!important}\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog details.ncw-item details.ncw-item{margin:5px 0 0!important;padding:4px 8px!important;border-radius:6px!important}\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog details.ncw-item>summary{display:list-item!important;list-style:revert!important;cursor:pointer;line-height:1.45}\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog details.ncw-item>summary::before{content:none!important;display:none!important}\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog details.ncw-item>summary::after{content:none!important;display:none!important}\n#nc-panel#nc-panel .ncw-reader .ncw-cyber-catalog details.ncw-item>summary::-webkit-details-marker{display:inline!important}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-sector.is-active .ncm-svg-label{stroke:#10232b!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-hotspot-touch{fill:transparent!important;stroke:none!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-hotspot-ring{fill:rgba(69,218,230,.03)!important;stroke:rgba(104,237,239,.0)!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector:hover .ncm-hotspot-ring,#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector:focus-visible .ncm-hotspot-ring{fill:rgba(69,218,230,.08)!important;stroke:rgba(108,240,241,.68)!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector.is-active .ncm-hotspot-ring{fill:rgba(244,210,80,.12)!important;stroke:#f6d15d!important;filter:drop-shadow(0 0 4px rgba(248,211,80,.48))!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector.is-active .ncm-hotspot-touch{fill:rgba(255,217,74,.005)!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector .ncm-hotspot-touch{fill:transparent!important;stroke:none!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector .ncm-map-word{stroke:#07171d!important;fill:#d4fbff!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector:hover .ncm-map-word,#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector:focus-visible .ncm-map-word{fill:#bdfaff!important;filter:drop-shadow(0 0 2px #60e7f6) drop-shadow(0 0 5px #00bfcf)!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector.is-active .ncm-map-word{fill:#fff3a0!important;stroke:#202116!important;filter:drop-shadow(0 0 2px #ffde59) drop-shadow(0 0 5px #f1ba27)!important;}\n#nc-map-overlay#nc-map-overlay[data-phone-mode] .ncm-map-original .ncm-sector:focus-visible .ncm-hotspot-touch{stroke:rgba(96,242,251,.4)!important;}";root.appendChild(ncCatalogMapFixStyle);
+    const newUiStyle=doc.createElement('style');newUiStyle.textContent="\n#nc-panel{--nc-new-accent:var(--red,#6df5ff);--nc-new-bg:#10212c;--nc-new-fg:#eaf6f7}\n#nc-panel[data-phone-mode=\"arasaka\"]{--nc-new-accent:#cf627f;--nc-new-bg:#241a25}\n#nc-panel[data-phone-mode=\"arasaka\"][data-corp-theme=\"gold\"]{--nc-new-accent:#d7b078}\n#nc-panel[data-phone-mode=\"arasaka\"][data-corp-theme=\"silver\"]{--nc-new-accent:#9cc1d3}\n#nc-panel[data-phone-mode=\"arasaka\"][data-corp-theme=\"violet\"]{--nc-new-accent:#ba91dc}\n#nc-panel[data-phone-mode=\"general\"]{--nc-new-accent:var(--ncp-accent);--nc-new-bg:var(--ncp-panel);--nc-new-fg:var(--ncp-fg)}\n#nc-panel #nmp-affinity-edit,#nc-panel #nmp-affinity-editor button,#nc-panel .nc-ai-catalog button{font-family:inherit;font-weight:600;font-size:12px;line-height:1.4;color:var(--nc-new-fg);background:var(--nc-new-bg);border:1px solid color-mix(in srgb,var(--nc-new-accent) 55%,transparent);border-radius:5px;cursor:pointer;padding:6px}\n#nc-panel #nmp-affinity-edit{font-size:15px;line-height:1;padding:3px 6px;color:var(--nc-new-accent)}\n#nc-panel #nmp-affinity-editor{grid-column:1/-1;min-width:0;padding:8px 0;font-size:12px;color:var(--nc-new-fg)}\n#nc-panel #nmp-affinity-editor[hidden],#nc-panel .nc-ai-catalog [hidden]{display:none!important}\n#nc-panel .nc-aff-edit-row{display:flex;align-items:center;gap:6px;margin:6px 0}\n#nc-panel #nmp-affinity-input,#nc-panel .nc-ai-search{min-width:0;padding:8px;border:1px solid var(--nc-new-accent);border-radius:4px;color:var(--nc-new-fg);background:var(--nc-new-bg);box-sizing:border-box}\n#nc-panel #nmp-affinity-input{flex:1;width:0}\n#nc-panel #nmp-affinity-editor p{margin:0;color:var(--nc-new-accent)}\n#nc-panel .nc-ai-catalog{display:block;min-width:0;color:var(--nc-new-fg);font:12px/1.6 'Microsoft YaHei',sans-serif}\n#nc-panel .nc-ai-search{width:100%;margin:8px 0}\n#nc-panel .nc-ai-tabs{display:flex;gap:6px;margin-bottom:12px}\n#nc-panel .nc-ai-tabs button{flex:1}\n#nc-panel .nc-ai-tabs button[aria-pressed=\"true\"]{color:var(--nc-new-accent);border-color:var(--nc-new-accent)}\n#nc-panel .nc-ai-group{font-size:12px;color:var(--nc-new-accent);margin:14px 0 6px}\n#nc-panel .nc-ai-entry{display:flex;align-items:center;width:100%;gap:10px;text-align:left;margin:5px 0;padding:9px!important}\n#nc-panel .nc-ai-glyph{display:grid;place-items:center;flex:none;width:36px;height:36px;color:var(--nc-new-accent);border:1px solid var(--nc-new-accent);border-radius:7px;font:600 19px/1 sans-serif}\n#nc-panel .nc-ai-entry-copy{flex:1;min-width:0;overflow-wrap:anywhere}\n#nc-panel .nc-ai-entry-copy strong,#nc-panel .nc-ai-entry-copy small{display:block}\n#nc-panel .nc-ai-entry-copy small{opacity:.8;font-size:11px}\n#nc-panel .nc-ai-lore-open{width:100%;padding:8px;color:var(--nc-new-accent);background:var(--nc-new-bg);border:1px solid var(--nc-new-accent);border-radius:5px;cursor:pointer}\n#nc-panel .nc-ai-chevron{color:var(--nc-new-accent);font-size:20px}\n#nc-panel .nc-ai-detail-head{display:grid;justify-items:center;text-align:center;gap:5px;padding:16px 0}\n#nc-panel .nc-ai-detail-head h4,#nc-panel .nc-ai-detail-head p{margin:0}\n#nc-panel .nc-ai-detail-head .nc-ai-glyph{width:58px;height:58px;font-size:29px}\n#nc-panel .nc-ai-field{padding:10px;border:1px solid color-mix(in srgb,var(--nc-new-accent) 30%,transparent);border-radius:6px;margin:7px 0;background:var(--nc-new-bg)}\n#nc-panel .nc-ai-field strong{color:var(--nc-new-accent)}\n#nc-panel .nc-ai-field p{margin:4px 0 0;line-height:1.7;overflow-wrap:anywhere}\n";root.appendChild(newUiStyle);
     const featureIndexStyle=doc.createElement('style');featureIndexStyle.textContent=NC_FEATURE_INDEX_STYLE;root.appendChild(featureIndexStyle);
     launcher=doc.createElement('button');launcher.id='nc-entry';launcher.type='button';launcher.innerHTML='<span class="nc-entry-default-symbol" aria-hidden="true">NC</span><span class="nc-entry-arasaka-symbol" aria-hidden="true">'+NC_ARASAKA_LAUNCHER_ICON+'</span>';
     launcherCountBadge=doc.createElement('span');launcherCountBadge.id='nc-entry-count';launcherCountBadge.hidden=true;launcherCountBadge.setAttribute('aria-hidden','true');
@@ -9720,7 +9882,7 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
       minBtn.title=position.minimized?'展开终端':'缩小终端';
       panelPlace();savePrefs();
       if(position.minimized){const guide=root.getElementById('nc-feature-index-modal');if(guide)guide.hidden=true;ncFeatureIndexCancelPaint();}
-      else if(!ncFeatureIndexSeen())ncFeatureIndexAutoOpen();
+      else if(ncFeatureIndexTour){const guide=root.getElementById('nc-feature-index-modal');if(guide)guide.hidden=false;ncFeatureIndexSchedulePaint();}else ncFeatureIndexAutoOpen();
       if(!position.minimized&&maleVisible)maleRender();
     }
     if(position.minimized)panel.classList.add('minimized');
@@ -9817,7 +9979,7 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
     const backupPage=doc.createElement('div');backupPage.hidden=true;backupPage.style.padding='12px';apiScroll.prepend(backupPage);
     const backupHead=doc.createElement('strong');backupHead.textContent='终端数据备份 / SAVE DATA';backupPage.append(backupHead);
     const backupNote=doc.createElement('p');backupNote.textContent='导出当前聊天的好感、通讯（含交易）、任务、新闻、人物解锁及状态缓存。不含正文、角色卡、世界书、API 设置。请同时备份酒馆聊天记录；导入须与原聊天正文及当前开场一致。';backupPage.append(backupNote);
-    const backupActions=doc.createElement('div');backupActions.style.cssText='display:flex;gap:8px;margin:16px 0;flex-wrap:wrap';backupPage.append(backupActions);
+    const backupActions=doc.createElement('div');backupActions.id='nc-guide-backup-actions';backupActions.style.cssText='display:flex;gap:8px;margin:16px 0;flex-wrap:wrap';backupPage.append(backupActions);
     const backupStatus=doc.createElement('p');backupStatus.setAttribute('role','status');backupPage.append(backupStatus);
     const backupFile=doc.createElement('input');backupFile.type='file';backupFile.accept='.json,application/json';backupFile.hidden=true;backupPage.append(backupFile);
     function backupButton(label){const b=doc.createElement('button');b.type='button';b.className='ncs-tab';b.textContent=label;backupActions.append(b);return b;}
@@ -9858,6 +10020,7 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
         if(k===NC_READ_RECEIPTS_KEY&&v.schema!==1)throw Error('已读记录格式错误');
         if(k===NC_CHARACTER_ACCESS_KEY&&!Array.isArray(v.disabled))throw Error('人物解锁记录格式错误');
         if(k.startsWith(NC_AFFINITY_KEY+'__opening__')&&(v.schema!==2||!isObj(v.story)||!isObj(v.online)||k!==NC_AFFINITY_KEY+'__opening__'+v.openingSignature))throw Error('好感度记录格式错误');
+        if(k.startsWith(NC_AFFINITY_KEY+'__opening__')&&v.manual!==undefined&&(!isObj(v.manual)||Object.entries(v.manual).some(([id,row])=>(!ncAffinityManualValid(row,id)||row.onlineIndex>(Array.isArray(v.onlineEvents)?v.onlineEvents.length:0)))))throw Error('自定义好感度记录格式错误');
         result[k]=v.chatScope||k===COMMS_KEY||k===NC_READ_RECEIPTS_KEY||k===NC_CHARACTER_ACCESS_KEY||k.startsWith(NC_AFFINITY_KEY+'__opening__')?{...v,chatScope:ctx.scope}:v;
       }
       if(!Object.keys(result).length)throw Error('备份没有终端数据');return result;
@@ -9895,7 +10058,7 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
     nexusMenu.innerHTML=`<div class="nexus-device-card"><div class="nexus-device-icon">◈</div><div><strong>个人终端</strong><small>NEXUS OS · V${VERSION}</small></div></div>
     <div class="nexus-group-label">个性化</div><div class="nexus-group"><button type="button" data-nexus-settings="appearance"><i>◐</i><span>外观与主题</span><small id="nexus-theme-current"></small><b>›</b></button><button type="button" data-nexus-settings="identity"><i>◇</i><span>手机身份模式</span><small>个人终端</small><b>›</b></button></div>
     <div class="nexus-group-label">智能与连接</div><div class="nexus-group"><button type="button" data-nexus-settings="access"><i>♙</i><span>人物解锁</span><b>›</b></button><button type="button" data-nexus-settings="api"><i>⌘</i><span>API 连接</span><b>›</b></button><button type="button" data-nexus-settings="diag"><i>◎</i><span>提示词检测</span><b>›</b></button></div>
-    <div class="nexus-group-label">数据管理</div><div class="nexus-group"><button type="button" data-nexus-settings="backup"><i>⇅</i><span>存档数据</span><b>›</b></button></div><div class="nexus-group-label">关于系统</div><div class="nexus-group"><button type="button" data-nexus-settings="update"><i>↻</i><span>系统更新</span><small>V${VERSION}</small><b>›</b></button><button type="button" data-nexus-settings="guide"><i>?</i><span>功能引导</span><b>›</b></button></div>`;
+    <div class="nexus-group-label">数据管理</div><div class="nexus-group"><button type="button" data-nexus-settings="backup"><i>⇅</i><span>存档数据</span><b>›</b></button></div><div class="nexus-group-label">关于系统</div><div class="nexus-group"><button type="button" data-nexus-settings="update"><i>↻</i><span>系统更新</span><small>V${VERSION}</small><b>›</b></button><button type="button" data-nexus-settings="guide"><i>?</i><span>重新查看功能引导</span><b>›</b></button></div>`;
     apiScroll.prepend(nexusMenu);
     for(const button of nexusMenu.querySelectorAll('[data-nexus-settings]'))on(button,'click',()=>{const target=button.dataset.nexusSettings;if(target==='guide'){ncGuideReplay.click();return;}ncApiSwitchTab(target);});
     const nexusPalette=systemPageNode.querySelector('#ncs-personal-palette-section');
@@ -10452,6 +10615,15 @@ ${panelSelector} #nc-windowbar .nc-window-action:hover{background:${palette.dark
     // Original back buttons and cross-links can change module too.
     on(root,'click',()=>{if(phoneMode()==='arasaka')Promise.resolve().then(ncCorpNavRefresh);});
     ncCorpNavRefresh();
+    ncFeatureIndexNavigate=page=>{
+      // The tour never opens message/task/news lists, whose normal entry marks records read.
+      ncCorpClosePages();
+      if(page==='personnel')toggleMaleProfiles(true);
+      else if(page==='world:ai'){worldToggle(true);worldOpenChapter('ncw-chapter-'+(WORLD_ARCHIVE_INDEX.findIndex(m=>m.title==='人工智能')+1));}
+      else if(page.startsWith('settings:')){toggleSystem(true);ncApiSwitchTab(page.slice(9));}
+      ncCorpNavRefresh();
+    };
+    on(apiScroll,'scroll',ncFeatureIndexSchedulePaint);
     // SVG path colors on the static home screen are attributes, not CSS rules.
     // Preserve originals so switching to red truly restores every detail.
     const ncSvgOriginals=new WeakMap();
