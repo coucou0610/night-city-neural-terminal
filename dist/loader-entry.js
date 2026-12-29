@@ -24,7 +24,7 @@
     let bootOwner;try{bootOwner=w.crypto?.randomUUID?.();}catch{}
     if(!bootOwner)try{bootOwner=Array.from(w.crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,'0')).join('');}catch{}
     if(!bootOwner)bootOwner=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
-    try{const k='nc-terminal-updater-tab-v2';bootOwner=w.sessionStorage.getItem(k)||bootOwner;w.sessionStorage.setItem(k,bootOwner);}catch{}
+    try{const k='nc-terminal-updater-tab-v3';bootOwner=w.sessionStorage.getItem(k)||bootOwner;w.sessionStorage.setItem(k,bootOwner);}catch{}
     // Never carry callable core objects or promises out of a destroyed iframe realm.
     core=createUpdater({...adapters,offline,bootOwner,pinned:session.selected,remote:session.remote});
     stage='select-version';const selected=await core.start();if(unloaded||session.owner!==owner)return;
@@ -99,7 +99,7 @@
       }}catch(e){console.warn('[NC-UPDATE-CACHE] load failed: '+String(e?.message||e));writable=false;last='cache-read-failed';}
       // Chat iframe replacement restores data, not the old realm's promises/queues.
       // Keep pending untouched: it is eligible only on a new host-page startup.
-      if(pinned){
+      if(pinned&&(pinned.sha256===offline.sha256||newer(pinned.version,offline.version))&&!retired(pinned.sha256)){
         if(!await valid(pinned))throw Error('pinned-integrity');
         selected=pinned;
         // Restore plain manifest state for home-screen reminders, never a callable object.
@@ -112,12 +112,12 @@
       const current=await usable(state.current)?state.current:null;
       const previous=await usable(state.previous)?state.previous:null;
       const pending=await usable(state.pending)?state.pending:null;
-      // Installing a newer bundled release must not resurrect pre-installation cache.
-      // Record the embedded build once; subsequent page reloads still honor explicit rollback.
-      const migrateInstaller=state.installerBaseline!==offline.sha256&&!state.bad.includes(offline.sha256);
-      const eligible=a=>!!a&&(!migrateInstaller||!newer(offline.version,a.version));
+      // The bundled source is the minimum installed version. A different build
+      // with the same version number must not replace the verified bundled body.
+      // Online upgrades may roll back to this baseline, never to a pre-installation build.
+      const eligible=a=>!!a&&(a.sha256===offline.sha256||newer(a.version,offline.version));
       selected=[pending,current,previous].find(eligible)||offline;
-      // Do not keep stale pre-baseline versions or retired test builds as rollback targets on migration.
+      // Do not keep stale pre-baseline versions or retired test builds as rollback targets.
       state.previous=[current,previous,offline].find(a=>eligible(a)&&a.sha256!==selected.sha256&&!state.bad.includes(a.sha256)&&!retired(a.sha256))||null;
       state.installerBaseline=offline.sha256;
       state.current=selected;state.pending=null;state.booting={owner:bootOwner,sha256:selected.sha256};
@@ -169,7 +169,7 @@
   const timeout=15000;
   const diag=(event,details={})=>{if(event==='failed'||event==='timeout'||event==='retry-read')w.console.warn('[NC-UPDATE-CACHE] '+JSON.stringify({event,...details}));};
   const open=()=>new Promise((resolve,reject)=>{
-    const request=w.indexedDB.open('nc-terminal-updater-v2-'+channel,1);let expired=false;
+    const request=w.indexedDB.open('nc-terminal-updater-v3-'+channel,1);let expired=false;
     const timer=w.setTimeout(()=>{expired=true;reject(Error('database-timeout'));},timeout);
     request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('state'))request.result.createObjectStore('state');};
     request.onsuccess=()=>{w.clearTimeout(timer);if(expired)request.result.close();else {request.result.onversionchange=()=>request.result.close();resolve(request.result);}};
