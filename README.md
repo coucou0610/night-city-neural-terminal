@@ -234,7 +234,7 @@ V1.1 新增当前聊天的终端数据导入导出。备份不含 API 密钥或�
 
 已经安装旧版终端的玩家，建议先备份原有脚本及存档。
 
-**V1.1.1 / V1.1.2 专项测试版迁移：** 测试包曾未接入正式在线更新服务，如界面提示「更新服务尚未就绪」，请备份后替换原脚本代码（保留原脚本 ID），或使用 [测试版同 ID 修复包](https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/migration/v1.1.1-test-loader.json)。请勿同时启用两个终端；新安装请使用根目录 `loader.json`。两个加载器均内置 V1.1.2 并接入正式更新渠道。
+**V1.1.1 / V1.1.2 专项测试版迁移：** 测试包曾未接入正式在线更新服务，如界面提示「更新服务尚未就绪」，请备份后替换原脚本代码（保留原脚本 ID），或使用 [测试版同 ID 修复包](https://raw.githubusercontent.com/coucou0610/night-city-neural-terminal/main/migration/v1.1.1-test-loader.json)。请勿同时启用两个终端；新安装请使用根目录 `loader.json`。两个加载器均内置 V1.1.2 并接入正式更新渠道。 新安装或替换加载器时会直接启动内置 V1.1.2（不被更旧的历史缓存覆盖），无需再次下载更新；已有更高正式版本不会被降级。V1.1.3 临时连通性测试版已撤回。
 
 按照发布说明替换原脚本的 JavaScript 内容，尽量保留原脚本 ID，避免不必要的数据迁移。
 

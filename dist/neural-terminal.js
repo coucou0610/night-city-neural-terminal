@@ -1,7 +1,7 @@
 /* NIGHT CITY · NEURAL TERMINAL | matsutake | 酒馆助手脚本 | V1.1.0 · PERSONAL TERMINAL */
 (function(){
   'use strict';
-  const VERSION='1.1.3';
+  const VERSION='1.1.2';
   // Reuse V0.1 singleton key so importing this version removes an active older UI.
   const KEY='__nightcity_neural_terminal_v01__';
 

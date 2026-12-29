@@ -69,6 +69,8 @@
   const validVersion=v=>typeof v==='string'&&/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(v);
   const newer=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];return false;};
   const max=8*1024*1024;
+  // Exact hash of the withdrawn V1.1.3 connectivity-only trial; never suppress later builds.
+  const retired=sha=>sha==='11f8e50ced4277cc2b25688f7c44f168b707bec0fca4a4f3bd43a878a0af57b3';
   let state={schema:1,revision:0,current:null,previous:null,pending:null,booting:null,bad:[]};
   let selected=null,started=false,writable=true,queue=Promise.resolve(),last='idle',available=null,busy=false,changelog=[],canDownload=false;
   const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
@@ -106,13 +108,18 @@
       }
       const bootFailed=state.booting?.owner===bootOwner?state.booting.sha256:null;
       if(typeof bootFailed==='string')state.bad=[...new Set([...state.bad,bootFailed])].slice(-8);
-      const usable=async a=>await valid(a)&&!state.bad.includes(a.sha256);
+      const usable=async a=>await valid(a)&&!state.bad.includes(a.sha256)&&!retired(a.sha256);
       const current=await usable(state.current)?state.current:null;
       const previous=await usable(state.previous)?state.previous:null;
       const pending=await usable(state.pending)?state.pending:null;
-      selected=pending||current||previous||offline;
-      // Promotion happens only in a fresh host-page startup, never in check().
-      state.previous=[current,previous,offline].find(a=>a&&a.sha256!==selected.sha256&&!state.bad.includes(a.sha256))||null;
+      // Installing a newer bundled release must not resurrect pre-installation cache.
+      // Record the embedded build once; subsequent page reloads still honor explicit rollback.
+      const migrateInstaller=state.installerBaseline!==offline.sha256&&!state.bad.includes(offline.sha256);
+      const eligible=a=>!!a&&(!migrateInstaller||!newer(offline.version,a.version));
+      selected=[pending,current,previous].find(eligible)||offline;
+      // Do not keep stale pre-baseline versions or retired test builds as rollback targets on migration.
+      state.previous=[current,previous,offline].find(a=>eligible(a)&&a.sha256!==selected.sha256&&!state.bad.includes(a.sha256)&&!retired(a.sha256))||null;
+      state.installerBaseline=offline.sha256;
       state.current=selected;state.pending=null;state.booting={owner:bootOwner,sha256:selected.sha256};
       await save();if(last==='idle')last='selected';return selected;
     }),
@@ -127,7 +134,7 @@
       await save();last='execution-failed-refresh-required';return status();
     }),
     rollback:()=>serial(async()=>{
-      if(!selected||!await valid(state.previous)||state.bad.includes(state.previous.sha256))throw Error('no-previous');
+      if(!selected||!await valid(state.previous)||state.bad.includes(state.previous.sha256)||retired(state.previous.sha256))throw Error('no-previous');
       const priorPending=state.pending;state.pending=state.previous;
       if(!await save()){state.pending=priorPending;throw Error('rollback-not-persisted');}last='rollback-pending-refresh';return status();
     }),
@@ -142,7 +149,7 @@
           m.url!==base+'neural-terminal.js'||!Number.isSafeInteger(m.bytes)||m.bytes<1||m.bytes>max)throw Error('manifest');
         manifestValid=true;available=m.version;
         changelog=Array.isArray(m.changelog)?m.changelog.filter(x=>typeof x==='string').slice(0,8).map(x=>x.slice(0,160)):[];
-        canDownload=newer(m.version,selected.version)&&!state.bad.includes(m.sha256);
+        canDownload=newer(m.version,selected.version)&&!state.bad.includes(m.sha256)&&!retired(m.sha256);
         if(!canDownload){last='no-eligible-update';return status();}
         if(options.download!==true){last='update-available';return status();}
         if(!writable){last='cache-unavailable';return status();}
